@@ -1,0 +1,300 @@
+# Instalación de FL Studio MCP (guía para OpenCode / Claude)
+
+> **Para el asistente de IA:** este archivo es un procedimiento de instalación.
+> Ejecútalo paso a paso en la máquina del usuario, verificando cada resultado.
+> No inventes rutas ni versiones. Pide confirmación antes de sobrescribir
+> configuraciones existentes. Al terminar, demuestra que funciona llamando a
+> `fl_health`.
+
+**Objetivo:** instalar el servidor MCP que controla FL Studio 2026 en macOS en
+vivo, conectarlo a OpenCode o Claude Desktop y verificar el puente MIDI.
+
+**Repositorio:** <https://github.com/fitconpablitz/fl-studio-mcp>
+
+**Requisitos**
+
+- macOS (Apple Silicon o Intel)
+- FL Studio 2026 instalado (funciona con la API de scripting de FL 20.7+)
+- Python 3.10 o superior (`python3 --version`)
+- Git
+- Permiso para escribir en `~/Documents`
+
+---
+
+## Paso 1 — Clonar el repositorio
+
+Usa una ruta **sin espacios** para evitar problemas:
+
+```bash
+git clone https://github.com/fitconpablitz/fl-studio-mcp.git ~/Documents/fl-studio-mcp
+cd ~/Documents/fl-studio-mcp
+```
+
+Verifica que existan `pyproject.toml` y `src/fl_studio_mcp/server.py`.
+
+## Paso 2 — Crear el entorno e instalar
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install --upgrade pip
+.venv/bin/pip install -e .
+```
+
+Verifica:
+
+```bash
+.venv/bin/fl-studio-mcp --help
+```
+
+No debe fallar por dependencias. El comando queda en espera porque habla MCP por
+stdio; es normal. Puedes cerrarlo con `Ctrl+C`.
+
+## Paso 3 — Instalar el script dentro de FL Studio
+
+```bash
+./scripts/install_controller.sh
+```
+
+Debe copiar el script a:
+
+```text
+~/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/device_FLStudioMCP.py
+```
+
+Comprueba que el archivo exista:
+
+```bash
+ls -l "$HOME/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/device_FLStudioMCP.py"
+```
+
+> Alternativa: más adelante puedes pedir a la IA que llame a la tool
+> `fl_install_controller`, que hace lo mismo desde el servidor.
+
+## Paso 4 — Activar el IAC Driver en macOS
+
+1. Abre **Audio MIDI Setup** (`/System/Applications/Utilities/Audio MIDI Setup.app`).
+2. Menú **Ventana → Mostrar estudio MIDI**.
+3. Selecciona **IAC Driver**.
+4. Marca **El dispositivo está en línea**.
+5. Asegúrate de que exista al menos un bus (por ejemplo `Bus 1`).
+
+Sin este paso el servidor no puede enviar el trigger MIDI.
+
+## Paso 5 — Asignar el controller en FL Studio
+
+1. Abre FL Studio.
+2. Ve a **Options → MIDI settings**.
+3. En la lista **Input**, selecciona el puerto **IAC Driver Bus 1**.
+4. Actívalo.
+5. En **Controller type**, elige **FL Studio MCP Controller**.
+6. Si no aparece, pulsa **Refresh device list**.
+7. Cierra la ventana.
+
+No uses el controller antiguo `FL Studio MCP Bridge` si existe: está obsoleto.
+
+## Paso 6 — Conectar el servidor al cliente MCP
+
+### Opción A — OpenCode (recomendado)
+
+Edita o crea el archivo global:
+
+```text
+~/.config/opencode/opencode.json
+```
+
+Si ya existe, **fusiona** la clave `mcp.servers` sin borrar el resto. Ejemplo
+completo:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "fl-studio": {
+        "type": "local",
+        "command": [
+          "/Users/TU_USUARIO/Documents/fl-studio-mcp/.venv/bin/fl-studio-mcp"
+        ],
+        "cwd": "/Users/TU_USUARIO/Documents/fl-studio-mcp",
+        "protocol": "legacy",
+        "environment": {
+          "FL_STUDIO_MCP_MIDI_PORT": "Driver IAC Bus 1"
+        }
+      }
+    }
+  }
+}
+```
+
+Sustituye `TU_USUARIO` por el nombre real. `protocol: "legacy"` es necesario
+porque el servidor usa el handshake clásico de MCP (`mcp<2`). OpenCode recarga
+la configuración sola; si no, ejecuta `/reload`. **No hace falta reiniciar.**
+
+### Opción B — Claude Desktop
+
+Edita o crea:
+
+```text
+~/Library/Application Support/Claude/claude_desktop_config.json
+```
+
+Fusiona esta clave:
+
+```json
+{
+  "mcpServers": {
+    "fl-studio": {
+      "command": "/Users/TU_USUARIO/Documents/fl-studio-mcp/.venv/bin/fl-studio-mcp",
+      "env": {
+        "FL_STUDIO_MCP_MIDI_PORT": "Driver IAC Bus 1"
+      }
+    }
+  }
+}
+```
+
+Cierra y vuelve a abrir Claude Desktop para que arranque el servidor.
+
+## Paso 7 — Verificar
+
+Con FL Studio abierto y el controller asignado, pide al asistente:
+
+```text
+Llama a fl_health
+```
+
+Resultado esperado:
+
+```json
+{
+  "midi_port_open": true,
+  "port_name": "Driver IAC Bus 1",
+  "controller_installed": true,
+  "fl_running": true,
+  "bridge": "ok",
+  "fl_version": "Producer Edition v26.2 ...",
+  "ticks_per_bar": 384,
+  "ticks_per_beat": 96
+}
+```
+
+Si `bridge` es `"ok"`, la instalación terminó.
+
+Prueba funcional rápida (no destructiva):
+
+```text
+Llama a fl_arrangement_list_markers
+```
+
+Debe devolver una lista JSON (puede estar vacía).
+
+---
+
+## Uso rápido
+
+### Crear la estructura de canción
+
+Pide:
+
+```text
+Crea la estructura Intro 4, Chorus 4, Bridge 4, Chorus 4, Outro 4
+empezando en el compás 0
+```
+
+La tool `fl_create_arrangement_structure` coloca marcadores en los compases
+`0, 4, 8, 12, 16`. En 4/4 con 96 PPQ cada compás son 384 ticks.
+
+También puedes indicar secciones explícitas:
+
+```json
+{
+  "sections": [
+    {"name": "Intro", "bars": 4},
+    {"name": "Verse", "bars": 8},
+    {"name": "Chorus", "bars": 8}
+  ],
+  "start_bar": 0
+}
+```
+
+### Transporte, mixer, canales, plugins
+
+Ejemplos de peticiones:
+
+- “Dale play y luego stop”
+- “Pon el track 3 del mixer a volumen 0.85 y paneado a la izquierda”
+- “Lista los canales y sus volúmenes”
+- “Cambia el nombre del patrón 1 a ‘Beat’”
+- “Sube el parámetro 4 del plugin del canal 0 a 0.7”
+- “Haz undo”
+
+### Cobertura completa de la API
+
+- `fl_api_modules`: módulos disponibles.
+- `fl_api_list(module)`: lista todas las funciones de un módulo.
+- `fl_api_call(module, function, args, kwargs)`: ejecuta cualquier función.
+
+Ejemplo:
+
+```json
+{
+  "module": "arrangement",
+  "function": "currentTime",
+  "args": [0]
+}
+```
+
+### Agrupar pistas del playlist
+
+La API de FL Studio **no permite crear grupos por código**. La tool
+`fl_playlist_group_tracks` valida las pistas, escribe un plan y devuelve los
+pasos manuales:
+
+1. Selecciona las pistas en el playlist.
+2. Clic derecho en la cabecera de la pista que será parte del grupo.
+3. Elige **Group with above track**.
+
+Si la pista superior es la 1, primero mueve una pista vacía desde abajo por
+encima de la pista 1 y agrupa debajo de ella.
+
+---
+
+## Solución de problemas
+
+| Síntoma | Causa / solución |
+| --- | --- |
+| `bridge: "no response"` | FL no está abierto, el IAC no está online, o el controller no está asignado al input IAC. Revisa pasos 4 y 5. |
+| `No MIDI output ports found` | Activa el IAC Driver en Audio MIDI Setup. |
+| El puerto tiene otro nombre | Ejecuta `fl_midi_list_ports` y define `FL_STUDIO_MCP_MIDI_PORT` con el nombre exacto. |
+| `Timeout` persistente | Pulsa **Refresh device list** en FL y vuelve a seleccionar **FL Studio MCP Controller**. |
+| Error `SystemError ... FileIO ... NULL` | Estás usando un script antiguo. Reinstala con `./scripts/install_controller.sh` y reinicia FL. |
+| `fl_project_save` falla | macOS requiere permiso de **Accesibilidad** para la app que ejecuta AppleScript (Terminal u OpenCode). |
+| Los marcadores no se ven lejos | Un proyecto vacío tiene duración corta; añade clips o extiende la canción. |
+| Los marcadores se duplican | La API no tiene borrar marcadores. Usa `fl_undo` o bórralos a mano. |
+| Claude no ve las tools | Cierra Claude Desktop por completo y vuelve a abrirlo (solo lee la config al iniciar). |
+
+## Actualizar
+
+```bash
+cd ~/Documents/fl-studio-mcp
+git pull
+.venv/bin/pip install -e .
+./scripts/install_controller.sh
+```
+
+Reinicia FL Studio o vuelve a seleccionar el controller para recargar el script.
+
+## Desinstalar
+
+1. Elimina la entrada `fl-studio` de la configuración del cliente MCP.
+2. Borra `~/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/`.
+3. Borra la carpeta del repositorio y su `.venv`.
+
+## Notas
+
+- Todo el control es local: MIDI por IAC + archivos JSON en la carpeta de FL.
+- No se envía audio ni datos del proyecto a Internet.
+- Probado en FL Studio 2026.2 (Producer Edition v26.2 build 5708), macOS,
+  puerto `Driver IAC Bus 1`.
+- Arquitectura inspirada en
+  [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp).

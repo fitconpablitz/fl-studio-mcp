@@ -1,0 +1,275 @@
+# FL Studio MCP
+
+MCP server that lets an AI client (OpenCode, Claude, etc.) control **FL Studio 2026 on macOS** live, and build playlist arrangements with bar-based time markers.
+
+> **Install with an AI assistant:** drop [`INSTALACION_ES.md`](INSTALACION_ES.md) into OpenCode or Claude and ask it to follow the file. It contains a complete, step-by-step Spanish procedure written for the agent to execute.
+
+It uses the same architecture as [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp): a MIDI-triggered FL Studio controller script plus JSON command/response files. No FL-side network server, no custom FL build and no `.flp` file patching.
+
+```
+MCP client (OpenCode)
+        │  stdio (MCP)
+        ▼
+fl-studio-mcp server
+        │  writes mcp_command.json
+        │  sends MIDI note 127 on IAC Driver
+        ▼
+FL Studio 2026
+  └─ FL Studio MCP Controller (Python)
+        │  executes FL Studio Python API
+        │  writes mcp_response.json
+        ▼
+server reads response → tool result
+```
+
+## Why this architecture
+
+- The FL Studio Python scripting API is only reachable **inside** FL Studio. The controller script is that entry point.
+- MIDI is the trigger: it is low-latency, works on macOS with the built-in IAC Driver and needs no extra plugin.
+- JSON files carry the actual command payload, so any API call (including complex arguments) can be expressed.
+- Nothing is written or printed in `OnInit`. This is deliberate: writing from `OnInit`/`OnDequeue` on macOS can raise `SystemError: <class '_io.FileIO'> returned NULL without setting an exception` and abort the script. All I/O happens inside `OnMidiMsg`, where the proven reference implementation also does it.
+
+## Requirements
+
+- macOS (Apple Silicon or Intel)
+- FL Studio 2026 (works with FL 20.7+ controller scripting API)
+- Python 3.10+
+- IAC Driver enabled in **Audio MIDI Setup → Window → Show MIDI Studio → IAC Driver → Device is online**
+
+## Installation
+
+```bash
+git clone https://github.com/fitconpablitz/fl-studio-mcp.git ~/Documents/fl-studio-mcp
+cd ~/Documents/fl-studio-mcp
+
+python3 -m venv .venv
+.venv/bin/pip install -e .
+
+# Copies device_FLStudioMCP.py into:
+# ~/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/
+./scripts/install_controller.sh
+```
+
+Then in FL Studio:
+
+1. **Options → MIDI settings**
+2. Select the **IAC Driver** input port.
+3. Enable the port and set its controller type to **FL Studio MCP Controller**.
+4. If the controller is not listed, click **Refresh device list**.
+
+Verify from the MCP client with `fl_health`. A healthy result looks like:
+
+```json
+{
+  "midi_port_open": true,
+  "port_name": "Driver IAC Bus 1",
+  "controller_installed": true,
+  "fl_running": true,
+  "bridge": "ok",
+  "fl_version": "2026...",
+  "ticks_per_bar": 384,
+  "ticks_per_beat": 96
+}
+```
+
+## OpenCode configuration
+
+Add the server under `mcp.servers` in your global config (`~/.config/opencode/opencode.json`) or a project config:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "fl-studio": {
+        "type": "local",
+        "command": ["/Users/YOU/Documents/fl-studio-mcp/.venv/bin/fl-studio-mcp"],
+        "cwd": "/Users/YOU/Documents/fl-studio-mcp",
+        "protocol": "legacy",
+        "environment": {
+          "FL_STUDIO_MCP_MIDI_PORT": "Driver IAC Bus 1"
+        }
+      }
+    }
+  }
+}
+```
+
+`protocol: "legacy"` skips OpenCode's newer-protocol probe because this server uses the classic MCP handshake (`mcp<2`). OpenCode reloads config automatically; use `/reload` if needed. For Claude Desktop, use `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json` (see the Spanish guide for the exact snippet).
+
+Optional environment variables:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `FL_STUDIO_MCP_MIDI_PORT` | first port containing `IAC` | MIDI output port name, e.g. `Driver IAC Bus 1` |
+
+## Project layout
+
+```
+src/fl_studio_mcp/
+├── server.py                 # FastMCP app, resources, tool registration
+├── tools/
+│   ├── project.py            # connect, health, install, save/open/focus
+│   ├── transport.py          # play/stop/record/position/loop/speed/markers
+│   ├── mixer.py              # mixer tracks, levels, routing
+│   ├── channels.py           # channel rack, notes, step sequencer
+│   ├── patterns.py           # patterns and pattern groups
+│   ├── playlist.py           # playlist tracks, live clips, grouping plan
+│   ├── arrangement.py        # time markers and song sections
+│   ├── plugins.py            # plugin parameters and presets
+│   ├── general.py            # undo, windows, snap, hint bar
+│   ├── midi.py               # raw MIDI note/CC output
+│   └── api.py                # generic FL API list/call escape hatch
+├── utils/
+│   ├── midi_connection.py    # JSON files + MIDI trigger + response matching
+│   ├── connection.py         # high level wrapper used by tools
+│   ├── install.py            # installs the controller script
+│   └── host.py               # macOS open/save/focus helpers
+└── controller/
+    └── device_FLStudioMCP.py # script that runs inside FL Studio
+```
+
+## Tools
+
+### Project and health
+
+| Tool | Description |
+| --- | --- |
+| `fl_connect` | Open or reopen the MIDI bridge |
+| `fl_connection_status` | Ports, controller install state and errors |
+| `fl_health` | Full diagnostic including a live `ping` to FL Studio |
+| `fl_install_controller` | Install/update the controller script |
+| `fl_project_save` | Cmd+S via AppleScript (needs Accessibility permission) |
+| `fl_project_open` | Open an `.flp` with FL Studio |
+| `fl_focus_fl_studio` | Bring FL Studio to the front |
+
+### Transport
+
+`fl_transport_play`, `fl_transport_stop`, `fl_transport_record`, `fl_transport_status`, `fl_transport_set_position` (ticks), `fl_transport_set_bar`, `fl_transport_length`, `fl_transport_set_loop_mode`, `fl_transport_set_speed`, `fl_transport_global`, `fl_transport_jump_marker`, `fl_transport_marker_name`.
+
+### Mixer
+
+`fl_mixer_track_count`, `fl_mixer_get_track`, `fl_mixer_list_tracks`, `fl_mixer_set_volume`, `fl_mixer_set_pan`, `fl_mixer_set_stereo_separation`, `fl_mixer_mute`, `fl_mixer_solo`, `fl_mixer_arm`, `fl_mixer_set_name`, `fl_mixer_set_color`, `fl_mixer_route`.
+
+### Channels
+
+`fl_channels_count`, `fl_channel_get`, `fl_channels_list`, `fl_channel_select`, `fl_channel_trigger_note`, `fl_channel_set_volume`, `fl_channel_set_pan`, `fl_channel_set_pitch`, `fl_channel_mute`, `fl_channel_solo`, `fl_channel_set_name`, `fl_channel_set_color`, `fl_channel_route_to_mixer`, `fl_channel_get_step_sequence`, `fl_channel_set_step_sequence`, `fl_channel_set_step`.
+
+### Patterns
+
+`fl_patterns_list`, `fl_pattern_select`, `fl_pattern_set_name`, `fl_pattern_set_color`, `fl_pattern_clone`, `fl_pattern_groups`.
+
+### Playlist
+
+`fl_playlist_track_count`, `fl_playlist_list_tracks`, `fl_playlist_get_track`, `fl_playlist_set_name`, `fl_playlist_set_color`, `fl_playlist_mute`, `fl_playlist_solo`, `fl_playlist_select`, `fl_playlist_deselect_all`, `fl_playlist_live_trigger`, `fl_playlist_live_zone`, `fl_playlist_group_tracks`.
+
+### Arrangement markers
+
+`fl_arrangement_add_marker`, `fl_arrangement_add_markers`, `fl_create_arrangement_structure`, `fl_arrangement_list_markers`, `fl_arrangement_time`.
+
+Example, exactly the requested structure (Intro 4 bars, Chorus 4, Bridge 4, Chorus 4, Outro 4), starting at bar 0:
+
+```json
+{
+  "sections": [
+    {"name": "Intro", "bars": 4},
+    {"name": "Chorus", "bars": 4},
+    {"name": "Bridge", "bars": 4},
+    {"name": "Chorus", "bars": 4},
+    {"name": "Outro", "bars": 4}
+  ],
+  "start_bar": 0
+}
+```
+
+Calling `fl_create_arrangement_structure` without arguments uses that default. Each marker is placed at the cumulative sum of the previous section lengths, so markers land at bars `0, 4, 8, 12, 16`.
+
+Ticks are computed from `general.getRecPPB()` (ticks per bar), which respects the project time signature numerator. With the default 4/4 and 96 PPQ, one bar is 384 ticks.
+
+### Plugins and general
+
+`fl_plugin_is_valid`, `fl_plugin_info`, `fl_plugin_list_params`, `fl_plugin_get_param`, `fl_plugin_set_param`, `fl_plugin_next_preset`, `fl_plugin_prev_preset`, `fl_plugin_preset_count`, `fl_undo`, `fl_undo_up`, `fl_undo_down`, `fl_safe_to_edit`, `fl_show_window`, `fl_hide_window`, `fl_focus_window`, `fl_set_snap_mode`, `fl_show_hint`, `fl_version`.
+
+### Raw MIDI
+
+`fl_midi_list_ports`, `fl_midi_note`, `fl_midi_cc`, `fl_midi_program_change`, `fl_midi_all_notes_off`. These bypass the controller and are useful for live tests or FL MIDI remote-control mappings.
+
+### Full API coverage
+
+| Tool | Description |
+| --- | --- |
+| `fl_api_modules` | Modules reachable through the bridge |
+| `fl_api_list` | List every callable in a module |
+| `fl_api_call` | Call any whitelisted API function |
+
+```json
+{
+  "module": "transport",
+  "function": "markerJumpJog",
+  "args": [1]
+}
+```
+
+This is the escape hatch: if a function exists in FL Studio's Python API but has no dedicated tool, `fl_api_list` finds it and `fl_api_call` runs it.
+
+## Playlist track grouping
+
+FL Studio's Python API can **read** group behavior (`playlist.soloTrack(..., inGroup=True)`) but exposes **no setter** for group membership. No documented or stub function inserts, reorders or groups playlist tracks, so grouping cannot be done purely through the API.
+
+`fl_playlist_group_tracks(track_indices)` therefore:
+
+1. Validates the tracks exist and finds the parent track (the one above the top track).
+2. Detects the blocking case: if the top track is track 1 there is no track above it.
+3. Writes a grouping plan (`mcp_groups.json` in the controller folder).
+4. Returns the exact manual steps.
+
+The manual step in FL Studio is: select the tracks, then **right-click the child track header → Group with above track** (or drag the divider between track headers upward). If the top track is track 1, first move an empty track from the bottom above track 1, then group under it.
+
+## Limitations
+
+- Cannot load new plugins or create patterns programmatically (FL API limitation).
+- Plugins can only be controlled/parameterized, not instantiated.
+- Playlist grouping and track reordering have no API setter (see above).
+- The API has no marker delete function. Calling an arrangement tool twice will add duplicate markers; undo with `fl_undo` or remove them manually.
+- `fl_project_save` / `fl_focus_fl_studio` use AppleScript UI scripting; grant Accessibility permission to the terminal/OpenCode app.
+- The bridge needs FL Studio running and the controller assigned to the IAC input. A timeout is reported as a structured error with the checklist.
+
+## Troubleshooting
+
+**`fl_health` says `bridge: no response`**
+
+- Is FL Studio running?
+- Is the IAC Driver online in Audio MIDI Setup?
+- In **Options → MIDI settings**, is the IAC input enabled and set to **FL Studio MCP Controller**?
+- Run `fl_install_controller` again and refresh the device list.
+- Check FL Studio's script log for import errors.
+
+**`SystemError: <class '_io.FileIO'> returned NULL without setting an exception`**
+
+This was the failure mode of the earlier prototype, caused by file I/O during `OnInit`. The current controller does no I/O in `OnInit`; all reads/writes happen inside `OnMidiMsg`. If you still see it, make sure the installed script is the one from `src/fl_studio_mcp/controller/device_FLStudioMCP.py` (re-run `fl_install_controller`).
+
+**Timeout but FL is running**
+
+The response file is written atomically (`tmp` + `os.replace`), and responses carry the command id, so a stale response cannot be read. Some FL Studio embedded-Python builds fail `os.replace`; the server then reads the completed `mcp_response.json.tmp` as a fallback, so this does not block operation. A persistent timeout almost always means the controller script is not assigned to the input port that receives note 127.
+
+**Verified on**
+
+FL Studio 2026.2 (Producer Edition v26.2, build 5708) on macOS: MIDI port `Driver IAC Bus 1`, `ping` round-trip, marker creation at bars 0/4/8/12/16 with 384 ticks per bar, playlist/mixer/channel reads, raw MIDI note output.
+
+**Position display**
+
+`fl_transport_set_bar` uses a zero-based bar (bar 0 = song start). `fl_transport_status` returns `position_ticks` (authoritative) and `position_bars`/`position_steps` from FL's 1-based B:S:T display. An empty project has a short song length, so seeking far ahead clamps to the last tick until clips extend the song.
+
+**Wrong MIDI port**
+
+Set `FL_STUDIO_MCP_MIDI_PORT` to the exact port name shown by `fl_midi_list_ports`.
+
+## Credits
+
+- Architecture based on [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp): MIDI trigger + JSON command/response files, controller script installed under `Settings/Hardware`.
+- Piano-roll trigger ideas from [BurnyCoder/fl-studio-mcp](https://github.com/BurnyCoder/fl-studio-mcp).
+- FL Studio Python API reference: [IL-Group/FL-Studio-API-Stubs](https://il-group.github.io/FL-Studio-API-Stubs/).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
