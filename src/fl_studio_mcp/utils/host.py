@@ -43,12 +43,15 @@ def fl_is_running() -> bool:
 
 
 def open_project(path: str) -> dict:
+    """Open an FL Studio project on macOS using the system ``open`` command."""
     if not is_macos():
         return {"error": "Opening projects is only implemented for macOS."}
 
-    project = Path(path).expanduser()
+    project = Path(path).expanduser().resolve()
     if not project.exists():
         return {"error": f"Project not found: {project}"}
+    if project.suffix.lower() != ".flp":
+        return {"error": f"Expected an .flp project file: {project}"}
 
     app = fl_app_name()
     command = ["open", "-a", app, str(project)] if app else ["open", str(project)]

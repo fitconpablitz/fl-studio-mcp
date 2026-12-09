@@ -22,7 +22,10 @@ from pathlib import Path
 from typing import Any
 
 TRIGGER_NOTE = 127
-DEFAULT_TIMEOUT = 5.0
+TRIGGER_VELOCITY = 127
+DEFAULT_TIMEOUT_SECONDS = 5.0
+RESPONSE_POLL_INTERVAL_SECONDS = 0.02
+MIDI_PORT_ENV_VAR = "FL_STUDIO_MCP_MIDI_PORT"
 
 
 def get_fl_hardware_dir() -> Path:
@@ -111,7 +114,7 @@ class MIDIConnection:
         target = self._pick_port(ports)
         if target is None:
             self._error = (
-                f"MIDI port '{os.environ.get('FL_STUDIO_MCP_MIDI_PORT')}' not found. "
+                f"MIDI port '{os.environ.get(MIDI_PORT_ENV_VAR)}' not found. "
                 f"Available: {ports}"
             )
             return False
@@ -186,7 +189,7 @@ class MIDIConnection:
         self,
         action: str,
         params: dict[str, Any] | None = None,
-        timeout: float = DEFAULT_TIMEOUT,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> dict[str, Any]:
         self.ensure_connected()
 
@@ -209,7 +212,9 @@ class MIDIConnection:
             import mido
 
             self._port.send(
-                mido.Message("note_on", note=TRIGGER_NOTE, velocity=127, channel=0)
+                mido.Message(
+                    "note_on", note=TRIGGER_NOTE, velocity=TRIGGER_VELOCITY, channel=0
+                )
             )
             self._port.send(
                 mido.Message("note_off", note=TRIGGER_NOTE, velocity=0, channel=0)
@@ -260,7 +265,7 @@ class MIDIConnection:
                         pass
                 return data
 
-            time.sleep(0.02)
+            time.sleep(RESPONSE_POLL_INTERVAL_SECONDS)
 
         return {
             "success": False,

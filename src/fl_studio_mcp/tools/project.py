@@ -89,6 +89,8 @@ def register_project_tools(mcp: "FastMCP") -> None:
     @mcp.tool()
     def fl_project_open(path: str) -> dict:
         """Open an .flp project with FL Studio (macOS ``open``)."""
+        if not path or not path.strip():
+            return {"error": "path is required"}
         return host.open_project(path)
 
     @mcp.tool()
