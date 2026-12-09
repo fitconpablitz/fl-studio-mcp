@@ -1,5 +1,10 @@
 # Instalación de FL Studio MCP (guía para OpenCode / Claude)
 
+> **Cómo usar este archivo:** adjúntalo (o pega su contenido) en OpenCode o
+> Claude y escribe: *“Sigue las instrucciones de este archivo para instalar FL
+> Studio MCP paso a paso.”* El asistente ejecutará los comandos y te pedirá los
+> datos o permisos que necesite.
+
 > **Para el asistente de IA:** este archivo es un procedimiento de instalación.
 > Ejecútalo paso a paso en la máquina del usuario, verificando cada resultado.
 > No inventes rutas ni versiones. Pide confirmación antes de sobrescribir
@@ -43,11 +48,10 @@ python3 -m venv .venv
 Verifica:
 
 ```bash
-.venv/bin/fl-studio-mcp --help
+.venv/bin/python -c "import fl_studio_mcp; print(fl_studio_mcp.__version__)"
 ```
 
-No debe fallar por dependencias. El comando queda en espera porque habla MCP por
-stdio; es normal. Puedes cerrarlo con `Ctrl+C`.
+Debe imprimir `0.3.1` (o la versión instalada) sin errores de dependencias.
 
 ## Paso 3 — Instalar el script dentro de FL Studio
 
