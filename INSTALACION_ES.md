@@ -277,6 +277,10 @@ Tools disponibles:
 El tiempo se mide en **negras** (beats): en 4/4 un compás son 4 negras. Cada
 nota usa `{"midi": 60, "time": 0, "duration": 1, "velocity": 0.8}`.
 
+> El recurso `fl://composition` lista todas las escalas y tipos de acorde
+> disponibles, por si quieres pedir algo concreto (dórico, mixolidio, maj7,
+> sus4, blues...).
+
 Si `auto_trigger` falla por permisos, las notas quedan en cola. Pulsa
 **Cmd+Opt+Y** en el piano roll o llama a `fl_piano_roll_trigger`.
 

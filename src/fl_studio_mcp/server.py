@@ -91,6 +91,28 @@ def fl_project_resource() -> dict:
     }
 
 
+@mcp.resource("fl://composition")
+def fl_composition_resource() -> dict:
+    """Reference for composition tools: scales, chord qualities and timing."""
+    from fl_studio_mcp.utils import theory
+
+    return {
+        "timing": "Notes use quarter notes (beats). In 4/4 one bar is 4 beats.",
+        "note_shape": {"midi": 60, "time": 0.0, "duration": 4.0, "velocity": 0.8},
+        "scales": {name: list(intervals) for name, intervals in theory.SCALES.items()},
+        "chord_qualities": {
+            name: list(intervals) for name, intervals in theory.CHORD_QUALITIES.items()
+        },
+        "roman_numerals": "I II III IV V VI VII, lowercase for minor, prefixes b/#, suffixes 7, maj7, min7, dim, aug, sus2, sus4, 6",
+        "workflow": [
+            "Open the piano roll of the target channel/pattern.",
+            "Call fl_compose_idea for a full sketch, or fl_compose_chords, "
+            "fl_compose_melody and fl_compose_harmony separately.",
+            "Read the result with fl_piano_roll_state.",
+        ],
+    }
+
+
 register_project_tools(mcp)
 register_transport_tools(mcp)
 register_mixer_tools(mcp)

@@ -300,6 +300,14 @@ Ticks are computed from `general.getRecPPB()` (ticks per bar), which respects th
 
 This is the escape hatch: if a function exists in FL Studio's Python API but has no dedicated tool, `fl_api_list` finds it and `fl_api_call` runs it.
 
+### Resources
+
+| Resource | Content |
+| --- | --- |
+| `fl://status` | MIDI bridge status and port name |
+| `fl://project` | Playback state, position and loop mode |
+| `fl://composition` | Available scales, chord qualities, note shape and timing |
+
 ## Playlist track grouping
 
 FL Studio's Python API can **read** group behavior (`playlist.soloTrack(..., inGroup=True)`) but exposes **no setter** for group membership. No documented or stub function inserts, reorders or groups playlist tracks, so grouping cannot be done purely through the API.
