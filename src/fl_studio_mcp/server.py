@@ -21,6 +21,7 @@ from fl_studio_mcp.tools import (
     register_api_tools,
     register_arrangement_tools,
     register_channel_tools,
+    register_composition_tools,
     register_general_tools,
     register_midi_tools,
     register_mixer_tools,
@@ -51,6 +52,7 @@ Tool groups:
 - Playlist: tracks, live clips, mute/solo, grouping plan.
 - Arrangement: time markers and sequential song sections by bars.
 - Plugins: parameters, presets, colors for existing plugins.
+- Composition: piano roll notes, chords, melodies and harmonies (ComposeWithLLM).
 - API: fl_api_list + fl_api_call give direct access to every FL Studio API
   function when no dedicated tool exists.
 
@@ -93,6 +95,7 @@ register_project_tools(mcp)
 register_transport_tools(mcp)
 register_mixer_tools(mcp)
 register_channel_tools(mcp)
+register_composition_tools(mcp)
 register_pattern_tools(mcp)
 register_playlist_tools(mcp)
 register_arrangement_tools(mcp)

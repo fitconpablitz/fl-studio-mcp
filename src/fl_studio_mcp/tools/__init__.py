@@ -5,6 +5,7 @@ from __future__ import annotations
 from fl_studio_mcp.tools.api import register_api_tools
 from fl_studio_mcp.tools.arrangement import register_arrangement_tools
 from fl_studio_mcp.tools.channels import register_channel_tools
+from fl_studio_mcp.tools.composition import register_composition_tools
 from fl_studio_mcp.tools.general import register_general_tools
 from fl_studio_mcp.tools.midi import register_midi_tools
 from fl_studio_mcp.tools.mixer import register_mixer_tools
@@ -18,6 +19,7 @@ __all__ = [
     "register_api_tools",
     "register_arrangement_tools",
     "register_channel_tools",
+    "register_composition_tools",
     "register_general_tools",
     "register_midi_tools",
     "register_mixer_tools",

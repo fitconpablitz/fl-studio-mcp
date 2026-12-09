@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
 
 
-def register_project_tools(mcp: "FastMCP") -> None:
+def register_project_tools(mcp: FastMCP) -> None:
     from fl_studio_mcp.utils import host
     from fl_studio_mcp.utils.connection import get_connection, reset_connection
     from fl_studio_mcp.utils.install import install_controller

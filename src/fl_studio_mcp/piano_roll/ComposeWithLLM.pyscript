@@ -1,0 +1,252 @@
+"""
+ComposeWithLLM - FL Studio Piano Roll script for MCP integration.
+
+The MCP server writes JSON requests to ``mcp_request.json`` in this folder and
+then triggers FL Studio's "run last script" shortcut. This script reads the
+queue, edits the active piano roll, exports the current state and writes a
+response.
+
+Supported request actions
+-------------------------
+- ``clear``
+- ``add_notes``: ``{"notes": [{"midi": 60, "time": 0, "duration": 1, "velocity": 0.8}]}``
+- ``add_chord``: ``{"time": 0, "duration": 1, "notes": [{"midi": 60}, ...]}``
+- ``delete_notes``: ``{"notes": [{"midi": 60, "time": 0}]}``
+
+All times and durations are in quarter notes (beats). ``score.PPQ`` converts
+them to FL Studio ticks.
+
+Based on ComposeWithLLM by karl-andres/fl-studio-mcp, which in turn builds on
+calvinw/fl-studio-mcp.
+"""
+
+import json
+import os
+import time
+import traceback
+from pathlib import Path
+
+import flpianoroll as flp
+
+REQUEST_FILE_NAME = "mcp_request.json"
+RESPONSE_FILE_NAME = "mcp_response.json"
+STATE_FILE_NAME = "piano_roll_state.json"
+
+
+def _script_dir():
+    return Path(
+        os.path.expanduser("~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts")
+    )
+
+
+SCRIPT_DIR = _script_dir()
+REQUEST_FILE = SCRIPT_DIR / REQUEST_FILE_NAME
+RESPONSE_FILE = SCRIPT_DIR / RESPONSE_FILE_NAME
+STATE_FILE = SCRIPT_DIR / STATE_FILE_NAME
+
+
+def _write_json(path, payload):
+    """Write JSON atomically, tolerating embedded builds without os.replace."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w") as handle:
+        json.dump(payload, handle)
+        handle.flush()
+    try:
+        os.replace(tmp, path)
+    except Exception:
+        with open(path, "w") as handle:
+            json.dump(payload, handle)
+        try:
+            os.unlink(tmp)
+        except Exception:
+            pass
+
+
+def _read_json(path, default):
+    if not path.exists():
+        return default
+    with open(path, "r") as handle:
+        return json.load(handle)
+
+
+def _cleanup_temp_files():
+    """Remove leftover ``*.tmp`` files from builds where os.replace fails."""
+    for name in (REQUEST_FILE_NAME, RESPONSE_FILE_NAME, STATE_FILE_NAME):
+        tmp = SCRIPT_DIR / (name + ".tmp")
+        try:
+            if tmp.exists():
+                os.unlink(tmp)
+        except Exception:
+            pass
+
+
+def _ppq():
+    return int(flp.score.PPQ) or 96
+
+
+def _ticks(beats):
+    return int(round(_ppq() * float(beats)))
+
+
+def _velocity(value):
+    return max(0.0, min(1.0, float(value)))
+
+
+def _add_note(midi, time, duration, velocity):
+    note = flp.Note()
+    note.number = max(0, min(127, int(midi)))
+    note.time = max(0, _ticks(time))
+    note.length = max(1, _ticks(duration))
+    note.velocity = _velocity(velocity)
+    flp.score.addNote(note)
+
+
+def _add_notes(request):
+    notes = request.get("notes") or []
+    base_time = float(request.get("time", 0.0))
+    default_duration = float(request.get("duration", 1.0))
+    for item in notes:
+        _add_note(
+            item["midi"],
+            base_time + float(item.get("time", item.get("offset", 0.0))),
+            float(item.get("duration", default_duration)),
+            item.get("velocity", 0.8),
+        )
+    return len(notes)
+
+
+def _clear_notes():
+    count = int(flp.score.noteCount)
+    for index in range(count - 1, -1, -1):
+        flp.score.deleteNote(index)
+    return count
+
+
+def _delete_notes(request):
+    criteria = [
+        (int(item["midi"]), _ticks(item["time"]))
+        for item in request.get("notes") or []
+    ]
+    deleted = 0
+    for index in range(int(flp.score.noteCount) - 1, -1, -1):
+        note = flp.score.getNote(index)
+        if any(note.number == midi and note.time == tick for midi, tick in criteria):
+            flp.score.deleteNote(index)
+            deleted += 1
+    return deleted
+
+
+def _export_state():
+    ppq = _ppq()
+    notes = []
+    for index in range(int(flp.score.noteCount)):
+        note = flp.score.getNote(index)
+        notes.append(
+            {
+                "midi": int(note.number),
+                "time": note.time / ppq if ppq else 0.0,
+                "time_ticks": int(note.time),
+                "duration": note.length / ppq if ppq else 0.0,
+                "length_ticks": int(note.length),
+                "velocity": float(note.velocity),
+                "pan": float(getattr(note, "pan", 0.0)),
+                "color": int(getattr(note, "color", 0)),
+                "selected": bool(getattr(note, "selected", False)),
+                "muted": bool(getattr(note, "muted", False)),
+            }
+        )
+    payload = {
+        "ppq": ppq,
+        "noteCount": len(notes),
+        "notes": notes,
+        "exported_at": time.time(),
+    }
+    _write_json(STATE_FILE, payload)
+    return payload
+
+
+def _process_requests():
+    requests = _read_json(REQUEST_FILE, [])
+    if isinstance(requests, dict):
+        requests = [requests]
+    if not requests:
+        return None
+
+    added = 0
+    deleted = 0
+    skipped = []
+    request_ids = []
+    result = None
+    try:
+        for request in requests:
+            request_ids.append(request.get("id"))
+            action = request.get("action")
+            if action == "clear":
+                deleted += _clear_notes()
+            elif action == "add_notes":
+                added += _add_notes(request)
+            elif action == "add_chord":
+                added += _add_notes(request)
+            elif action == "delete_notes":
+                deleted += _delete_notes(request)
+            else:
+                skipped.append(action)
+
+        result = {
+            "status": "success",
+            "requests_processed": len(requests),
+            "request_ids": request_ids,
+            "notes_added": added,
+            "notes_deleted": deleted,
+        }
+        if skipped:
+            result["skipped_actions"] = skipped
+    except Exception as exc:
+        result = {
+            "status": "error",
+            "request_ids": request_ids,
+            "message": "%s: %s" % (type(exc).__name__, exc),
+            "traceback": traceback.format_exc(limit=6),
+        }
+    finally:
+        # Always drop the processed queue so a bad request cannot loop forever.
+        try:
+            _write_json(REQUEST_FILE, [])
+        except Exception:
+            pass
+    return result
+
+
+def apply(form=None):
+    """FL Studio entry point: process the queue and refresh the exported state."""
+    _cleanup_temp_files()
+
+    result = None
+    try:
+        result = _process_requests()
+    except Exception as exc:
+        result = {
+            "status": "error",
+            "message": "%s: %s" % (type(exc).__name__, exc),
+            "traceback": traceback.format_exc(limit=6),
+        }
+
+    try:
+        _export_state()
+    except Exception:
+        pass
+
+    if result is None:
+        # Nothing in the queue: still answer so the MCP knows the script ran.
+        result = {
+            "status": "noop",
+            "requests_processed": 0,
+            "request_ids": [],
+            "notes_added": 0,
+            "notes_deleted": 0,
+        }
+
+    try:
+        _write_json(RESPONSE_FILE, result)
+    except Exception:
+        pass

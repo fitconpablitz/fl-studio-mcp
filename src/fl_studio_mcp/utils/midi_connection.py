@@ -249,7 +249,7 @@ class MIDIConnection:
                 if not candidate.exists():
                     continue
                 try:
-                    with open(candidate, "r", encoding="utf-8") as handle:
+                    with open(candidate, encoding="utf-8") as handle:
                         data = json.load(handle)
                 except (json.JSONDecodeError, OSError):
                     continue

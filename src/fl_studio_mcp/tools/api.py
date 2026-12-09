@@ -21,7 +21,7 @@ ALLOWED_MODULES = [
 ]
 
 
-def register_api_tools(mcp: "FastMCP") -> None:
+def register_api_tools(mcp: FastMCP) -> None:
     from fl_studio_mcp.utils.connection import get_connection
 
     def call(action: str, **params) -> dict:

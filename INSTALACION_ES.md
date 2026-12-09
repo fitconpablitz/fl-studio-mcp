@@ -51,28 +51,31 @@ Verifica:
 .venv/bin/python -c "import fl_studio_mcp; print(fl_studio_mcp.__version__)"
 ```
 
-Debe imprimir `0.3.1` (o la versión instalada) sin errores de dependencias.
+Debe imprimir `0.4.0` (o la versión instalada) sin errores de dependencias.
 
-## Paso 3 — Instalar el script dentro de FL Studio
+## Paso 3 — Instalar los scripts dentro de FL Studio
 
 ```bash
 ./scripts/install_controller.sh
 ```
 
-Debe copiar el script a:
+Debe copiar dos scripts:
 
 ```text
 ~/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/device_FLStudioMCP.py
+~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/ComposeWithLLM.pyscript
 ```
 
-Comprueba que el archivo exista:
+Comprueba que existan:
 
 ```bash
 ls -l "$HOME/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/device_FLStudioMCP.py"
+ls -l "$HOME/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/ComposeWithLLM.pyscript"
 ```
 
-> Alternativa: más adelante puedes pedir a la IA que llame a la tool
-> `fl_install_controller`, que hace lo mismo desde el servidor.
+> Alternativa: más adelante puedes pedir a la IA que llame a
+> `fl_install_controller` y `fl_piano_roll_install`, que hacen lo mismo desde el
+> servidor.
 
 ## Paso 4 — Activar el IAC Driver en macOS
 
@@ -96,7 +99,21 @@ Sin este paso el servidor no puede enviar el trigger MIDI.
 
 No uses el controller antiguo `FL Studio MCP Bridge` si existe: está obsoleto.
 
-## Paso 6 — Conectar el servidor al cliente MCP
+## Paso 6 — Activar composición en el piano roll
+
+1. En FL Studio, selecciona un canal y abre su **Piano roll**.
+2. Ve a **Tools → Scripting → ComposeWithLLM** y ejecútalo una vez.
+   FL Studio lo recordará como el último script del piano roll.
+3. Para que el agente lo dispare solo, da permiso de **Accesibilidad** a la app
+   que ejecuta el MCP (OpenCode, Terminal o Claude):
+   **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad**.
+4. Si no das el permiso, no pasa nada: las tools encolan las notas y tú pulsas
+   **Cmd+Opt+Y** en el piano roll, o usas el menú.
+
+> El atajo Cmd+Opt+Y reejecuta el último script del piano roll. Si cambias de
+> canal o de patrón, vuelve a ejecutar ComposeWithLLM desde el menú.
+
+## Paso 7 — Conectar el servidor al cliente MCP
 
 ### Opción A — OpenCode (recomendado)
 
@@ -159,7 +176,7 @@ Fusiona esta clave:
 
 Cierra y vuelve a abrir Claude Desktop para que arranque el servidor.
 
-## Paso 7 — Verificar
+## Paso 8 — Verificar
 
 Con FL Studio abierto y el controller asignado, pide al asistente:
 
@@ -221,6 +238,48 @@ También puedes indicar secciones explícitas:
 }
 ```
 
+### Componer acordes, melodías y armonías
+
+Abre el **Piano roll** del canal donde quieras escribir. El agente puede generar
+la música o escribirla él mismo.
+
+Idea completa en un solo paso (acordes + bajo + melodía + armonía):
+
+```text
+Arma una idea en La menor con la progresión i-VI-III-VII, 4 compases,
+y usa la semilla 7
+```
+
+Eso llama a `fl_compose_idea` con:
+
+```json
+{
+  "progression": "i-VI-III-VII",
+  "key": "A",
+  "scale": "minor",
+  "bars": 4,
+  "seed": 7
+}
+```
+
+Tools disponibles:
+
+| Tool | Para qué |
+| --- | --- |
+| `fl_compose_idea` | Todo junto: acordes, bajo, melodía y armonía |
+| `fl_compose_chords` | Progresión de acordes con números romanos |
+| `fl_compose_melody` | Melodía reproducible con `seed` |
+| `fl_compose_harmony` | Terceras, sextas u octavas diatónicas |
+| `fl_compose_score` | Score completo escrito por el agente, por capas |
+| `fl_piano_roll_add_notes` | Notas sueltas |
+| `fl_piano_roll_state` | Leer lo que hay en el piano roll |
+
+El tiempo se mide en **negras** (beats): en 4/4 un compás son 4 negras. Cada
+nota usa `{"midi": 60, "time": 0, "duration": 1, "velocity": 0.8}`.
+
+Si `auto_trigger` falla por permisos, las notas quedan en cola. Pulsa
+**Cmd+Opt+Y** en el piano roll o llama a `fl_piano_roll_trigger`.
+
 ### Transporte, mixer, canales, plugins
 
 Ejemplos de peticiones:
@@ -275,6 +334,9 @@ encima de la pista 1 y agrupa debajo de ella.
 | `fl_project_save` falla | macOS requiere permiso de **Accesibilidad** para la app que ejecuta AppleScript (Terminal u OpenCode). |
 | Los marcadores no se ven lejos | Un proyecto vacío tiene duración corta; añade clips o extiende la canción. |
 | Los marcadores se duplican | La API no tiene borrar marcadores. Usa `fl_undo` o bórralos a mano. |
+| Las notas no aparecen en el piano roll | Ejecuta `fl_piano_roll_status`; si falta el script, `fl_piano_roll_install`. Luego abre el piano roll y ejecuta **Tools → Scripting → ComposeWithLLM** una vez. |
+| `trigger_error` menciona Accesibilidad | Da permiso de **Accesibilidad** a OpenCode/Terminal, o usa `auto_trigger=False` y pulsa **Cmd+Opt+Y**. |
+| Las notas van al patrón equivocado | El script escribe en el piano roll abierto. Selecciona el canal/patrón correcto antes de componer. |
 | Claude no ve las tools | Cierra Claude Desktop por completo y vuelve a abrirlo (solo lee la config al iniciar). |
 
 ## Actualizar
@@ -292,7 +354,9 @@ Reinicia FL Studio o vuelve a seleccionar el controller para recargar el script.
 
 1. Elimina la entrada `fl-studio` de la configuración del cliente MCP.
 2. Borra `~/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/`.
-3. Borra la carpeta del repositorio y su `.venv`.
+3. Borra `~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/ComposeWithLLM.pyscript`
+   (y sus archivos `mcp_*.json` / `piano_roll_state.json`).
+4. Borra la carpeta del repositorio y su `.venv`.
 
 ## Notas
 
@@ -300,5 +364,6 @@ Reinicia FL Studio o vuelve a seleccionar el controller para recargar el script.
 - No se envía audio ni datos del proyecto a Internet.
 - Probado en FL Studio 2026.2 (Producer Edition v26.2 build 5708), macOS,
   puerto `Driver IAC Bus 1`.
-- Arquitectura inspirada en
-  [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp).
+- La integración de composición (`ComposeWithLLM`) está basada en
+  [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp), que
+  a su vez parte de [calvinw/fl-studio-mcp](https://github.com/calvinw/fl-studio-mcp).

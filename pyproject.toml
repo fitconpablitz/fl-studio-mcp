@@ -1,7 +1,7 @@
 [project]
 name = "fl-studio-mcp"
-version = "0.3.1"
-description = "MCP server for live control of FL Studio 2026 via a MIDI-triggered controller script"
+version = "0.4.0"
+description = "MCP server for live control of FL Studio 2026 via a MIDI-triggered controller script, with piano-roll composition (chords, melodies, harmonies)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -32,6 +32,7 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 "fl_studio_mcp.controller" = ["*.py"]
+"fl_studio_mcp.piano_roll" = ["*.pyscript"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -40,6 +41,10 @@ addopts = "-q"
 [tool.ruff]
 target-version = "py310"
 line-length = 100
+exclude = [
+  "src/fl_studio_mcp/controller",
+  "src/fl_studio_mcp/piano_roll",
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

@@ -16,7 +16,7 @@ DEFAULT_SECTIONS = [
 ]
 
 
-def register_arrangement_tools(mcp: "FastMCP") -> None:
+def register_arrangement_tools(mcp: FastMCP) -> None:
     from fl_studio_mcp.utils.connection import get_connection
 
     def call(action: str, **params) -> dict:

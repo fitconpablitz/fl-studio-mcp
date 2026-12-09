@@ -1,5 +1,4 @@
 import unittest
-from unittest import mock
 
 from fl_studio_mcp.tools import arrangement
 

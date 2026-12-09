@@ -1,6 +1,6 @@
 # FL Studio MCP
 
-MCP server that lets an AI client (OpenCode, Claude, etc.) control **FL Studio 2026 on macOS** live, and build playlist arrangements with bar-based time markers.
+MCP server that lets an AI client (OpenCode, Claude, etc.) control **FL Studio 2026 on macOS** live, arrange playlists with bar-based time markers, and **compose into the piano roll** (chords, melodies, harmonies) through FL's piano-roll scripting API.
 
 > **Install with an AI assistant:** drop [`INSTALACION_ES.md`](INSTALACION_ES.md) into OpenCode or Claude and ask it to follow the file. It contains a complete, step-by-step Spanish procedure written for the agent to execute.
 
@@ -20,6 +20,22 @@ FL Studio 2026
         │  writes mcp_response.json
         ▼
 server reads response → tool result
+```
+
+Composition uses a second, parallel lane, because the controller API cannot create
+persistent piano-roll notes:
+
+```
+fl-studio-mcp server
+        │  writes mcp_request.json
+        │  sends Cmd+Opt+Y ("run last piano roll script")
+        ▼
+FL Studio 2026
+  └─ ComposeWithLLM.pyscript (flpianoroll)
+        │  add / delete / clear notes in the active piano roll
+        │  writes mcp_response.json + piano_roll_state.json
+        ▼
+server reads response and state → tool result
 ```
 
 ## Why this architecture
@@ -47,6 +63,8 @@ python3 -m venv .venv
 
 # Copies device_FLStudioMCP.py into:
 # ~/Documents/Image-Line/FL Studio/Settings/Hardware/FLStudioMCP/
+# and ComposeWithLLM.pyscript into:
+# ~/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/
 ./scripts/install_controller.sh
 ```
 
@@ -56,6 +74,15 @@ Then in FL Studio:
 2. Select the **IAC Driver** input port.
 3. Enable the port and set its controller type to **FL Studio MCP Controller**.
 4. If the controller is not listed, click **Refresh device list**.
+
+For composition (piano-roll notes, chords, melodies and harmonies):
+
+1. Open a channel's **Piano roll**.
+2. Run **Tools → Scripting → ComposeWithLLM** once. FL Studio remembers it as
+   the last piano-roll script.
+3. The MCP triggers it with **Cmd+Opt+Y**; grant **Accessibility** permission to
+   the app running the MCP server (OpenCode, Terminal, Claude...) for automatic
+   triggering. Without it, press Cmd+Opt+Y or use the menu manually.
 
 Verify from the MCP client with `fl_health`. A healthy result looks like:
 
@@ -113,6 +140,7 @@ src/fl_studio_mcp/
 │   ├── transport.py          # play/stop/record/position/loop/speed/markers
 │   ├── mixer.py              # mixer tracks, levels, routing
 │   ├── channels.py           # channel rack, notes, step sequencer
+│   ├── composition.py        # piano-roll notes, chords, melodies, harmony
 │   ├── patterns.py           # patterns and pattern groups
 │   ├── playlist.py           # playlist tracks, live clips, grouping plan
 │   ├── arrangement.py        # time markers and song sections
@@ -123,10 +151,14 @@ src/fl_studio_mcp/
 ├── utils/
 │   ├── midi_connection.py    # JSON files + MIDI trigger + response matching
 │   ├── connection.py         # high level wrapper used by tools
-│   ├── install.py            # installs the controller script
+│   ├── piano_roll.py         # ComposeWithLLM queue, trigger and state
+│   ├── theory.py             # chords, scales, melodies, harmony (pure Python)
+│   ├── install.py            # installs the controller and piano-roll scripts
 │   └── host.py               # macOS open/save/focus helpers
-└── controller/
-    └── device_FLStudioMCP.py # script that runs inside FL Studio
+├── controller/
+│   └── device_FLStudioMCP.py # script that runs inside FL Studio
+└── piano_roll/
+    └── ComposeWithLLM.pyscript # piano-roll script that writes notes
 ```
 
 ## Tools
@@ -154,6 +186,62 @@ src/fl_studio_mcp/
 ### Channels
 
 `fl_channels_count`, `fl_channel_get`, `fl_channels_list`, `fl_channel_select`, `fl_channel_trigger_note`, `fl_channel_set_volume`, `fl_channel_set_pan`, `fl_channel_set_pitch`, `fl_channel_mute`, `fl_channel_solo`, `fl_channel_set_name`, `fl_channel_set_color`, `fl_channel_route_to_mixer`, `fl_channel_get_step_sequence`, `fl_channel_set_step_sequence`, `fl_channel_set_step`.
+
+### Composition (ComposeWithLLM)
+
+FL Studio's controller API cannot create persistent notes, so these tools use the Piano roll scripting API through `ComposeWithLLM.pyscript`. Timing is in **quarter notes (beats)**; in 4/4, one bar is 4 beats.
+
+| Tool | Description |
+| --- | --- |
+| `fl_piano_roll_status` | Script install state, queue, exported state and trigger key |
+| `fl_piano_roll_install` | Install/update `ComposeWithLLM.pyscript` |
+| `fl_piano_roll_state` | Read the last exported piano-roll notes |
+| `fl_piano_roll_add_notes` | Write arbitrary notes (`add` or `replace`) |
+| `fl_piano_roll_add_chord` | Write simultaneous notes at one beat |
+| `fl_piano_roll_delete_notes` | Delete notes by MIDI number and time |
+| `fl_piano_roll_clear` | Clear the active piano roll |
+| `fl_piano_roll_trigger` | Re-run the script after queueing with `auto_trigger=False` |
+| `fl_compose_chords` | Roman-numeral chord progression |
+| `fl_compose_melody` | Seeded melody generator |
+| `fl_compose_harmony` | Diatonic thirds, sixths or octaves |
+| `fl_compose_score` | Full LLM-authored score with layers |
+| `fl_compose_idea` | One-shot chords + bass + melody + harmony |
+
+One-shot idea in A minor (4 bars):
+
+```json
+{
+  "progression": "i-VI-III-VII",
+  "key": "A",
+  "scale": "minor",
+  "bars": 4,
+  "seed": 7
+}
+```
+
+The agent can also compose the notes itself and send them:
+
+```json
+{
+  "layers": [
+    {
+      "notes": [
+        {"midi": 60, "time": 0, "duration": 2, "velocity": 0.85},
+        {"midi": 64, "time": 0, "duration": 2, "velocity": 0.8},
+        {"midi": 67, "time": 0, "duration": 2, "velocity": 0.8}
+      ]
+    },
+    {
+      "offset": 0,
+      "notes": [
+        {"midi": 72, "time": 0, "duration": 0.5, "velocity": 0.9}
+      ]
+    }
+  ]
+}
+```
+
+Notes go into the **currently open piano roll** (active pattern). Open the piano roll for the target channel before calling these tools. `auto_trigger=False` queues the request; run it later with Cmd+Opt+Y or `fl_piano_roll_trigger`.
 
 ### Patterns
 
@@ -229,6 +317,9 @@ The manual step in FL Studio is: select the tracks, then **right-click the child
 
 - Cannot load new plugins or create patterns programmatically (FL API limitation).
 - Plugins can only be controlled/parameterized, not instantiated.
+- Piano-roll writing goes into the currently open piano roll/pattern; the
+  `ComposeWithLLM.pyscript` must be run once from FL's menu and auto-triggering
+  needs Accessibility permission (Cmd+Opt+Y works manually).
 - Playlist grouping and track reordering have no API setter (see above).
 - The API has no marker delete function. Calling an arrangement tool twice will add duplicate markers; undo with `fl_undo` or remove them manually.
 - `fl_project_save` / `fl_focus_fl_studio` use AppleScript UI scripting; grant Accessibility permission to the terminal/OpenCode app.
@@ -264,7 +355,20 @@ FL Studio 2026.2 (Producer Edition v26.2, build 5708) on macOS: MIDI port `Drive
 
 Set `FL_STUDIO_MCP_MIDI_PORT` to the exact port name shown by `fl_midi_list_ports`.
 
+**Piano-roll notes do not appear**
+
+- Run `fl_piano_roll_status`; if `script_installed` is false, call `fl_piano_roll_install`.
+- Open the channel's **Piano roll** and run **Tools → Scripting → ComposeWithLLM** once.
+- If `trigger_error` mentions Accessibility or keystrokes, grant permission to
+  OpenCode/Terminal in **System Settings → Privacy & Security → Accessibility**.
+- Or call the tools with `auto_trigger=False`, then press **Cmd+Opt+Y** in the
+  piano roll (or use the menu) and read `fl_piano_roll_state`.
+
 ## Credits
+
+- Composition bridge (`ComposeWithLLM.pyscript`) based on
+  [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp),
+  which builds on [calvinw/fl-studio-mcp](https://github.com/calvinw/fl-studio-mcp).
 
 - Architecture based on [karl-andres/fl-studio-mcp](https://github.com/karl-andres/fl-studio-mcp): MIDI trigger + JSON command/response files, controller script installed under `Settings/Hardware`.
 - Piano-roll trigger ideas from [BurnyCoder/fl-studio-mcp](https://github.com/BurnyCoder/fl-studio-mcp).

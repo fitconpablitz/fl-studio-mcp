@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
 
 
-def register_playlist_tools(mcp: "FastMCP") -> None:
+def register_playlist_tools(mcp: FastMCP) -> None:
     from fl_studio_mcp.utils.connection import get_connection
     from fl_studio_mcp.utils.midi_connection import get_fl_hardware_dir
 

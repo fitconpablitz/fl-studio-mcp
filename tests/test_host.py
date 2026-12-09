@@ -1,5 +1,4 @@
 import unittest
-from pathlib import Path
 from unittest import mock
 
 from fl_studio_mcp.utils import host
