@@ -200,6 +200,7 @@ FL Studio's controller API cannot create persistent notes, so these tools use th
 | `fl_piano_roll_add_chord` | Write simultaneous notes at one beat |
 | `fl_piano_roll_delete_notes` | Delete notes by MIDI number and time |
 | `fl_piano_roll_clear` | Clear the active piano roll |
+| `fl_piano_roll_focus` | Bring the piano roll to the front before the trigger |
 | `fl_piano_roll_trigger` | Re-run the script after queueing with `auto_trigger=False` |
 | `fl_compose_chords` | Roman-numeral chord progression |
 | `fl_compose_melody` | Seeded melody generator |
@@ -371,6 +372,31 @@ Set `FL_STUDIO_MCP_MIDI_PORT` to the exact port name shown by `fl_midi_list_port
   OpenCode/Terminal in **System Settings → Privacy & Security → Accessibility**.
 - Or call the tools with `auto_trigger=False`, then press **Cmd+Opt+Y** in the
   piano roll (or use the menu) and read `fl_piano_roll_state`.
+
+**The app is not listed in Accessibility (error 1002)**
+
+macOS only lists an app in **Privacy & Security → Accessibility** after it asks for
+the permission. When the automation runs headless the request is denied silently, so
+the app never shows up. Add it by hand:
+
+1. Call `fl_piano_roll_status` and copy `accessibility_app` (the app that hosts the
+   MCP server, for example `/Applications/OpenCode.app`). It is detected from the
+   process tree, so it is correct even if the app is renamed or rebranded.
+2. Open **System Settings → Privacy & Security → Accessibility**.
+3. Click **+** (authenticate), press **Cmd+Shift+G**, paste the path, then **Add**.
+4. Make sure the switch is **on** and **quit and reopen the app**: macOS applies the
+   permission when the process starts.
+
+Without that permission nothing breaks: the tools queue the requests and you run them
+with **Cmd+Opt+Y** in the piano roll (`auto_trigger=False`), or with
+`fl_piano_roll_trigger`.
+
+**`triggered: true` but `timed_out: true`**
+
+The keystroke was delivered, but FL Studio's "run last script" shortcut only reaches
+the **piano roll window**. If the Browser, Playlist or Channel Rack has focus, nothing
+happens. Click inside the piano roll (or call `fl_piano_roll_focus`) and press
+**Cmd+Opt+Y**. The requests stay queued until the script runs, so nothing is lost.
 
 ## Credits
 

@@ -7,6 +7,7 @@ clear error message when the host does not allow the operation.
 
 from __future__ import annotations
 
+import os
 import platform
 import subprocess
 from pathlib import Path
@@ -28,12 +29,99 @@ def is_macos() -> bool:
     return platform.system() == "Darwin"
 
 
+ACCESSIBILITY_STEPS = (
+    "Open System Settings > Privacy & Security > Accessibility, click '+' "
+    "(authenticate), press Cmd+Shift+G, paste the app path and add it, then "
+    "quit and reopen the app so macOS picks up the permission."
+)
+
+
+def accessibility_hint(extra: str | None = None) -> str:
+    """Return a concrete instruction for granting the Accessibility permission."""
+    app = responsible_app_path()
+    where = app or "the app running the MCP server"
+    text = f"Grant Accessibility permission to {where}. {ACCESSIBILITY_STEPS}"
+    return f"{text} {extra}".strip() if extra else text
+
+
 def fl_app_name() -> str | None:
     if not is_macos():
         return None
     for name in FL_APP_CANDIDATES:
         if Path("/Applications", f"{name}.app").exists():
             return name
+    return None
+
+
+def _app_bundle_for_id(bundle_id: str) -> str | None:
+    """Resolve a bundle identifier to its ``.app`` path using ``lsappinfo``."""
+    result = _run(["lsappinfo", "list"])
+    if result.returncode != 0:
+        return None
+    lines = result.stdout.splitlines()
+    for index, line in enumerate(lines):
+        if f'bundleID="{bundle_id}"' not in line:
+            continue
+        for follow in lines[index + 1 : index + 4]:
+            text = follow.strip()
+            if text.startswith("bundle path="):
+                return text.split("=", 1)[1].strip().strip('"')
+    return None
+
+
+def _bundle_ids_in_path(command: str) -> list[str]:
+    """Guess bundle identifiers from a helper executable path."""
+    guesses = []
+    for part in command.split("/"):
+        if part.count(".") >= 1 and " " not in part and part not in guesses:
+            guesses.append(part)
+    return guesses
+
+
+def responsible_app_path(max_depth: int = 8) -> str | None:
+    """Return the ``.app`` bundle that owns this process, if any.
+
+    macOS grants Accessibility (synthetic keystrokes) per application, and the
+    app that needs the permission is the one hosting the MCP server, not the
+    Python interpreter. The bundle is found by walking up the parent chain and,
+    when the host runs the server from a helper process (OpenCode, VS Code,
+    etc.), by resolving the bundle identifier embedded in that helper's path.
+    """
+    if not is_macos():
+        return None
+
+    pid = os.getpid()
+    skip = {"Python.app", "Python Launcher.app"}
+    ancestors: list[str] = []
+    for _ in range(max_depth):
+        result = _run(["ps", "-o", "ppid=,command=", "-p", str(pid)])
+        line = result.stdout.strip()
+        if result.returncode != 0 or not line:
+            break
+        parent, _, command = line.partition(" ")
+        ancestors.append(command.strip())
+        parts = command.strip().split()
+        if parts:
+            executable = parts[0]
+            marker = ".app/Contents/MacOS/"
+            if marker in executable:
+                bundle = executable.split(marker)[0] + ".app"
+                # The interpreter is a bundle too; the permission belongs to
+                # the app that launched it.
+                if Path(bundle).name not in skip:
+                    return bundle
+        try:
+            pid = int(parent)
+        except ValueError:
+            break
+        if pid <= 1:
+            break
+
+    for command in ancestors:
+        for bundle_id in _bundle_ids_in_path(command):
+            bundle = _app_bundle_for_id(bundle_id)
+            if bundle:
+                return bundle
     return None
 
 
@@ -77,10 +165,11 @@ def save_project() -> dict:
     )
     result = _run(["osascript", "-e", script])
     if result.returncode != 0:
-        return {
-            "error": result.stderr.strip()
-            or "AppleScript failed (grant Accessibility permission to the terminal)."
-        }
+        message = result.stderr.strip() or "AppleScript failed"
+        lowered = message.lower()
+        if "assistive" in lowered or "keystroke" in lowered or "(1002)" in lowered:
+            message = f"{message}\n{accessibility_hint()}"
+        return {"error": message}
     return {"saved": True, "method": "cmd+s"}
 
 

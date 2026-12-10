@@ -1,7 +1,9 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from fl_studio_mcp.utils import piano_roll
 
@@ -73,6 +75,66 @@ class PianoRollQueueTests(unittest.TestCase):
         )
         state = piano_roll.read_state(self.dir)
         self.assertEqual(state["notes"][0]["note_name"], "C4")
+
+
+class TriggerTests(unittest.TestCase):
+    def test_trigger_reports_accessibility_help(self):
+        failure = subprocess.CompletedProcess(
+            args=["osascript"],
+            returncode=1,
+            stdout="",
+            stderr="execution error: System Events got an error: osascript is not "
+            "allowed to send keystrokes. (1002)",
+        )
+        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
+            with mock.patch.object(piano_roll.host, "fl_app_name", return_value="FL Studio 2026"):
+                with mock.patch.object(piano_roll.subprocess, "run", return_value=failure):
+                    with mock.patch.object(
+                        piano_roll.host,
+                        "accessibility_hint",
+                        return_value="Grant Accessibility to /Applications/OpenCode.app.",
+                    ):
+                        ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("1002", error)
+        self.assertIn("/Applications/OpenCode.app", error)
+
+    def test_trigger_success(self):
+        success = subprocess.CompletedProcess(
+            args=["osascript"], returncode=0, stdout="", stderr=""
+        )
+        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
+            with mock.patch.object(piano_roll.host, "fl_app_name", return_value="FL Studio 2026"):
+                with mock.patch.object(piano_roll.subprocess, "run", return_value=success):
+                    ok, error = piano_roll.trigger_script()
+        self.assertTrue(ok)
+        self.assertIsNone(error)
+
+    def test_trigger_unsupported_platform(self):
+        with mock.patch.object(piano_roll.platform, "system", return_value="Windows"):
+            ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("macOS", error)
+
+    def test_trigger_timeout_mentions_permission_dialog(self):
+        opened = subprocess.CompletedProcess(args=["open"], returncode=0, stdout="", stderr="")
+        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
+            with mock.patch.object(piano_roll.host, "fl_app_name", return_value="FL Studio 2026"):
+                with mock.patch.object(piano_roll.time, "sleep"):
+                    with mock.patch.object(
+                        piano_roll.subprocess,
+                        "run",
+                        side_effect=[opened, subprocess.TimeoutExpired("osascript", 8)],
+                    ):
+                        with mock.patch.object(
+                            piano_roll.host,
+                            "accessibility_hint",
+                            return_value="Grant Accessibility to /Applications/OpenCode.app.",
+                        ):
+                            ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("permission dialog", error)
+        self.assertIn("/Applications/OpenCode.app", error)
 
 
 if __name__ == "__main__":

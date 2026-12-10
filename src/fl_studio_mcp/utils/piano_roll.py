@@ -192,6 +192,7 @@ def get_status() -> dict:
         "state_note_count": (state or {}).get("noteCount"),
         "trigger_keystroke": TRIGGER_KEYSTROKE,
         "auto_trigger_platform": platform.system() == "Darwin",
+        "accessibility_app": host.responsible_app_path(),
         "manual_trigger": (
             "Open the Piano roll and press Cmd+Opt+Y, or use Tools > Scripting > ComposeWithLLM."
         ),
@@ -271,35 +272,62 @@ def wait_for_response(
 # ---------------------------------------------------------------------------
 
 
-def trigger_script(timeout: float = 10.0) -> tuple[bool, str | None]:
-    """Send the piano roll "run last script" shortcut on macOS."""
+def _accessibility_hint() -> str:
+    """Explain how to grant Accessibility to the app that hosts the server."""
+    return host.accessibility_hint(
+        "Alternative without permission: use auto_trigger=False and press "
+        f"{TRIGGER_KEYSTROKE} in the piano roll."
+    )
+
+
+def trigger_script(timeout: float = 8.0) -> tuple[bool, str | None]:
+    """Bring FL Studio to the front and send the "run last script" shortcut."""
     if platform.system() != "Darwin":
         return False, "Auto-trigger is only implemented on macOS; use the shortcut manually."
 
-    app = host.fl_app_name() or "FL Studio"
-    script = (
-        f'tell application "{app}" to activate\n'
-        "delay 0.35\n"
-        'tell application "System Events" to keystroke "y" using {command down, option down}\n'
-    )
+    app = host.fl_app_name() or "FL Studio 2026"
     try:
+        # ``open -a`` activates FL Studio without Apple Events, so no Automation
+        # permission is needed; only Accessibility for the keystroke is.
+        subprocess.run(
+            ["open", "-a", app],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        time.sleep(0.4)
         result = subprocess.run(
-            ["osascript", "-e", script],
+            [
+                "osascript",
+                "-e",
+                'tell application "System Events" to keystroke "y" '
+                "using {command down, option down}",
+            ],
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except subprocess.TimeoutExpired:
+        return False, (
+            "osascript timed out. macOS is probably showing a permission dialog: "
+            "accept it (OpenCode wants to control 'System Events') and try again.\n"
+            f"{_accessibility_hint()}"
+        )
+    except OSError as exc:
         return False, str(exc)
 
     if result.returncode != 0:
         error = result.stderr.strip() or "osascript could not send the shortcut"
-        if "assistive access" in error.lower() or "keystrokes" in error.lower():
-            error += (
-                "\nGrant Accessibility permission to the app running the MCP server "
-                "(System Settings > Privacy & Security > Accessibility)."
-            )
+        lowered = error.lower()
+        if (
+            "assistive access" in lowered
+            or "keystrokes" in lowered
+            or "not allowed" in lowered
+            or "(1002)" in lowered
+        ):
+            error = f"{error}\n{_accessibility_hint()}"
         return False, error
     return True, None
 

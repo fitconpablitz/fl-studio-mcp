@@ -70,8 +70,10 @@ def _submit(
     if response is None:
         result["timed_out"] = True
         result["next"] = (
-            "FL Studio did not answer. Keep the piano roll focused and press "
-            "Cmd+Opt+Y, or run Tools > Scripting > ComposeWithLLM."
+            "FL Studio did not answer. The shortcut only reaches the piano roll "
+            "window: click inside it and press Cmd+Opt+Y, or run "
+            "Tools > Scripting > ComposeWithLLM. Requests stay queued, so you can "
+            "also call fl_piano_roll_focus and then fl_piano_roll_trigger."
         )
         return result
 
@@ -189,6 +191,26 @@ def register_composition_tools(mcp: FastMCP) -> None:
     ) -> dict:
         """Clear every note in the active piano roll."""
         return _submit([{"action": "clear"}], auto_trigger, timeout, True)
+
+    @mcp.tool()
+    def fl_piano_roll_focus() -> dict:
+        """Bring FL Studio's piano roll to the front (needed for the trigger).
+
+        The "run last script" shortcut only reaches the piano roll window, so
+        call this when the trigger does not answer, or just click inside the
+        piano roll before pressing Cmd+Opt+Y.
+        """
+        try:
+            from fl_studio_mcp.utils.connection import get_connection
+
+            connection = get_connection()
+            return {
+                "shown": connection.call("ui.show_window", window=PIANO_ROLL_WINDOW),
+                "focused": connection.call("ui.focus_window", window=PIANO_ROLL_WINDOW),
+                "next": f"Now press {piano_roll.TRIGGER_KEYSTROKE} in the piano roll.",
+            }
+        except Exception as exc:  # noqa: BLE001
+            return {"error": str(exc)}
 
     @mcp.tool()
     def fl_piano_roll_trigger() -> dict:
