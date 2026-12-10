@@ -16,6 +16,16 @@ class HostTests(unittest.TestCase):
                 result = host.save_project()
         self.assertEqual(result["error"], "FL Studio is not running.")
 
+    def test_save_project_posts_cmd_s_without_activating_fl(self):
+        with mock.patch.object(host, "is_macos", return_value=True):
+            with mock.patch.object(host, "fl_is_running", return_value=True):
+                with mock.patch.object(host.macos_keys, "fl_pid", return_value=1414):
+                    with mock.patch.object(host.macos_keys, "post_key") as post:
+                        post.return_value = True
+                        result = host.save_project()
+        self.assertEqual(result, {"saved": True, "method": "cmd+s", "foreground": False})
+        post.assert_called_once_with(1414, host.macos_keys.KEY_S, host.macos_keys.MOD_COMMAND)
+
     def test_open_project_uses_open_command(self):
         with mock.patch.object(host, "is_macos", return_value=True):
             with mock.patch.object(host, "fl_app_name", return_value="FL Studio 2026"):

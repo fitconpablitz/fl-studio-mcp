@@ -16,6 +16,10 @@ vivo, conectarlo a OpenCode o Claude Desktop y verificar el puente MIDI.
 
 **Repositorio:** <https://github.com/fitconpablitz/fl-studio-mcp>
 
+**Notas técnicas:** [NOTES_ES.md](NOTES_ES.md) (español) ·
+[NOTES.md](NOTES.md) (English). Explican por qué el MCP nunca trae FL al frente y
+por qué el script del piano roll necesita un clic por sesión.
+
 **Requisitos**
 
 - macOS (Apple Silicon o Intel)
@@ -127,25 +131,37 @@ silencioso macOS lo deniega sin mostrarla. Se añade a mano:
    app**: el permiso se aplica al arrancar el proceso.
 
 Si la respuesta dice `triggered: true` pero `timed_out: true`, el atajo se envió
-pero FL no alcanzó a ejecutar el script (proyecto pesado, un diálogo abierto o el
-script cargando). Mira `fl_piano_roll_status`: si `script_primed` es `false`
-ejecuta **Tools → Scripting → ComposeWithLLM** una vez; si `script_installed` es
-`false` llama a `fl_piano_roll_install`. En cualquier caso las peticiones quedan
-en cola y se escriben la próxima vez que el script se ejecute.
+tres veces pero FL no alcanzó a ejecutar el script (proyecto pesado, un diálogo
+abierto o el script cargando). Mira `fl_piano_roll_status`: si `script_primed` es
+`false` ejecuta **Tools → Scripting → ComposeWithLLM** una vez; si
+`script_installed` es `false` llama a `fl_piano_roll_install`. En cualquier caso las
+peticiones quedan en cola y se escriben la próxima vez que el script se ejecute.
 
-El disparo automático envía Cmd+Opt+Y **directamente al proceso de FL**, así que
-funciona aunque FL esté detrás de otras ventanas o en otro escritorio de macOS:
-no hace falta activarlo ni traerlo al frente.
+### FL en segundo plano, sin robarte el foco
+
+Todas las automatizaciones apuntan al **proceso** de FL, no a su ventana:
+
+- El atajo del piano roll (Cmd+Opt+Y) y el guardado (`fl_project_save`, Cmd+S) se
+  envían con CoreGraphics directamente al proceso, así que funcionan con FL
+  detrás de otras ventanas o en otro escritorio de macOS.
+- Puedes seguir trabajando mientras el agente escribe notas, toca el mixer o
+  guarda el proyecto. `fl_piano_roll_status` incluye `fl_foreground` para
+  comprobar que FL se quedó atrás.
+- Si FL ignora el atajo (diálogo abierto, proyecto cargando), el servidor lo
+  reintenta tres veces; nunca trae FL al frente.
+- `fl_focus_fl_studio` es la única herramienta que sube la ventana de FL, y sólo
+  si la llamas tú.
 
 > El atajo Cmd+Opt+Y reejecuta el último script del piano roll. Si cambias de
 > canal o de patrón, vuelve a ejecutar ComposeWithLLM desde el menú.
 
 Ese primer clic por sesión no se puede automatizar de forma fiable, y está
 comprobado: FL 2026 trae un módulo interno `ilmcp` con `runPRScript`, pero sólo
-existe dentro de la sesión MCP propia de FL (`import ilmcp` da
-`ModuleNotFoundError` desde un controller script), y el menú *Tools → Scripting*
-del piano roll lo dibuja FL, así que no aparece en el árbol de accesibilidad de
-macOS. Después de ese clic, el atajo funciona hasta que reinicies FL.
+existe dentro de la sesión propia de FL (`import ilmcp` da `ModuleNotFoundError`
+desde un controller script), y el menú *Tools → Scripting* del piano roll lo dibuja
+FL, así que no aparece en el árbol de accesibilidad de macOS. Después de ese clic,
+el atajo funciona hasta que reinicies FL. Los detalles están en
+[NOTES_ES.md](NOTES_ES.md).
 
 ## Paso 7 — Conectar el servidor al cliente MCP
 
@@ -375,6 +391,8 @@ encima de la pista 1 y agrupa debajo de ella.
 | Los marcadores se duplican | La API no tiene borrar marcadores. Usa `fl_undo` o bórralos a mano. |
 | Las notas no aparecen en el piano roll | Ejecuta `fl_piano_roll_status`; si falta el script, `fl_piano_roll_install`. Luego abre el piano roll y ejecuta **Tools → Scripting → ComposeWithLLM** una vez. |
 | `Cmd+Opt+Y` no hace nada tras reiniciar FL | FL pierde el "último script" al reiniciarse. `script_primed: false` lo delata: ejecuta **Tools → Scripting → ComposeWithLLM** una vez en esta sesión. La cola no se pierde. |
+| `timed_out: true` con `triggered: true` | FL no respondió a 3 envíos del atajo (ocupado o con un diálogo). | Reintenta después: la cola sigue intacta. |
+| FL se subió al frente solo | Sólo lo hacen `fl_focus_fl_studio`, `open_project` o el usuario. | No uses esas tools si no quieres cambiar de ventana; el resto corre en segundo plano. |
 | `trigger_error` menciona Accesibilidad | Da permiso de **Accesibilidad** a OpenCode/Terminal, o usa `auto_trigger=False` y pulsa **Cmd+Opt+Y**. |
 | Las notas van al patrón equivocado | El script escribe en el piano roll abierto. Selecciona el canal/patrón correcto antes de componer. |
 | Claude no ve las tools | Cierra Claude Desktop por completo y vuelve a abrirlo (solo lee la config al iniciar). |

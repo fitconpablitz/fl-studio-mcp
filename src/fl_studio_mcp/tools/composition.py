@@ -11,6 +11,7 @@ Timing is expressed in quarter notes (beats). In 4/4 a bar is 4 beats.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -19,7 +20,8 @@ from fl_studio_mcp.utils import piano_roll, theory
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
 
-_MAX_TRIGGER_ATTEMPTS = 2
+_MAX_TRIGGER_ATTEMPTS = 3
+_RETRY_PAUSE = 0.6
 
 
 def _submit(
@@ -47,16 +49,19 @@ def _submit(
     error = None
     response = None
     attempts = 0
-    for attempts in range(1, _MAX_TRIGGER_ATTEMPTS + 1):
+    while attempts < _MAX_TRIGGER_ATTEMPTS:
+        attempts += 1
         triggered, error = piano_roll.trigger_script(focus_piano_roll=focus_piano_roll)
         result["triggered"] = triggered
         if not triggered:
             break
-        response = piano_roll.wait_for_response(
-            request_ids, timeout=timeout if attempts == _MAX_TRIGGER_ATTEMPTS else 3.5
-        )
+        response = piano_roll.wait_for_response(request_ids, timeout=timeout)
         if response is not None:
             break
+        # FL Studio occasionally drops the shortcut (a dialog is up, the piano
+        # roll is loading, the project is busy). Post it again instead of
+        # activating FL: its window must stay in the background.
+        time.sleep(_RETRY_PAUSE)
 
     result["trigger_attempts"] = attempts
     if not triggered:

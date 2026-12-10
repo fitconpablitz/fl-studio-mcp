@@ -12,6 +12,8 @@ import platform
 import subprocess
 from pathlib import Path
 
+from fl_studio_mcp.utils import macos_keys
+
 FL_APP_CANDIDATES = ("FL Studio 2026", "FL Studio")
 
 
@@ -150,27 +152,21 @@ def open_project(path: str) -> dict:
 
 
 def save_project() -> dict:
-    """Send Cmd+S to FL Studio using AppleScript UI scripting."""
+    """Send Cmd+S to FL Studio's process, without bringing its window forward."""
     if not is_macos():
         return {"error": "Saving via keystroke is only implemented for macOS."}
     if not fl_is_running():
         return {"error": "FL Studio is not running."}
 
-    script = (
-        'tell application "System Events"\n'
-        '  set fl to first process whose name starts with "FL Studio"\n'
-        "  set frontmost of fl to true\n"
-        '  keystroke "s" using command down\n'
-        "end tell"
-    )
-    result = _run(["osascript", "-e", script])
-    if result.returncode != 0:
-        message = result.stderr.strip() or "AppleScript failed"
-        lowered = message.lower()
-        if "assistive" in lowered or "keystroke" in lowered or "(1002)" in lowered:
-            message = f"{message}\n{accessibility_hint()}"
-        return {"error": message}
-    return {"saved": True, "method": "cmd+s"}
+    pid = macos_keys.fl_pid()
+    if pid is None:
+        return {"error": "FL Studio is not running."}
+    if not macos_keys.post_key(pid, macos_keys.KEY_S, macos_keys.MOD_COMMAND):
+        return {
+            "error": "Could not post Cmd+S with CoreGraphics.\n"
+            + accessibility_hint("Alternative: save from FL Studio's File menu.")
+        }
+    return {"saved": True, "method": "cmd+s", "foreground": False}
 
 
 def focus_fl() -> dict:

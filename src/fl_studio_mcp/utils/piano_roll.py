@@ -20,8 +20,6 @@ Tools > Scripting menu.
 
 from __future__ import annotations
 
-import ctypes
-import ctypes.util
 import json
 import os
 import platform
@@ -34,7 +32,7 @@ from importlib import resources
 from pathlib import Path
 from typing import Any
 
-from fl_studio_mcp.utils import host
+from fl_studio_mcp.utils import host, macos_keys
 from fl_studio_mcp.utils.theory import note_name
 
 SCRIPT_NAME = "ComposeWithLLM.pyscript"
@@ -197,6 +195,8 @@ def get_status() -> dict:
         "state_note_count": (state or {}).get("noteCount"),
         "trigger_keystroke": TRIGGER_KEYSTROKE,
         "auto_trigger_platform": platform.system() == "Darwin",
+        "fl_running": fl_pid() is not None,
+        "fl_foreground": macos_keys.fl_foreground(),
         "accessibility_app": host.responsible_app_path(),
         "accessibility_granted": accessibility_trusted(),
         "script_primed": script_primed(scripts_dir),
@@ -365,95 +365,28 @@ def _accessibility_hint() -> str:
 
 PIANO_ROLL_WINDOW = 3
 
-# macOS virtual keycode for "y" (kVK_ANSI_Y) plus the Cmd and Opt flags of
-# "Run last script again" (Cmd+Opt+Y).
-_KEY_Y = 16
-_FLAG_COMMAND = 1 << 20
-_FLAG_ALTERNATE = 1 << 19
-_FLAG_SHORTCUT = _FLAG_COMMAND | _FLAG_ALTERNATE
-
-_quartz: tuple[Any, Any] | None = None
-
-
-def _quartz_libraries() -> tuple[Any, Any] | None:
-    """Load CoreGraphics/CoreFoundation once, through ctypes (no dependencies)."""
-    global _quartz
-    if _quartz is None:
-        try:
-            cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics") or "")
-            cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation") or "")
-        except (OSError, TypeError):
-            return None
-        cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
-        cg.CGEventCreateKeyboardEvent.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_uint16,
-            ctypes.c_bool,
-        ]
-        cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
-        cg.CGEventPostToPid.argtypes = [ctypes.c_int, ctypes.c_void_p]
-        cf.CFRelease.argtypes = [ctypes.c_void_p]
-        _quartz = (cg, cf)
-    return _quartz
+# Cmd+Opt+Y is FL Studio's "Run last script again".
+_FLAG_SHORTCUT = macos_keys.MOD_COMMAND | macos_keys.MOD_ALTERNATE
 
 
 def accessibility_trusted() -> bool | None:
-    """Whether this process may post synthetic events (macOS Accessibility).
-
-    ``None`` means the platform cannot tell (not macOS or no ApplicationServices).
-    """
-    if platform.system() != "Darwin":
-        return None
-    try:
-        services = ctypes.cdll.LoadLibrary(ctypes.util.find_library("ApplicationServices") or "")
-        services.AXIsProcessTrusted.restype = ctypes.c_bool
-        return bool(services.AXIsProcessTrusted())
-    except (OSError, TypeError, AttributeError):
-        return None
+    """Whether this process may post synthetic events (macOS Accessibility)."""
+    return macos_keys.accessibility_trusted()
 
 
 def fl_pid() -> int | None:
     """PID of the running FL Studio (``OsxFL``) process, or ``None``."""
-    try:
-        found = subprocess.run(
-            ["pgrep", "-f", "MacOS/OsxFL"],
-            capture_output=True,
-            text=True,
-            timeout=3.0,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    pids = found.stdout.split()
-    if not pids:
-        return None
-    try:
-        return int(pids[0])
-    except ValueError:
-        return None
+    return macos_keys.fl_pid()
 
 
-def post_shortcut(pid: int, keycode: int = _KEY_Y, flags: int = _FLAG_SHORTCUT) -> bool:
+def post_shortcut(pid: int, keycode: int = macos_keys.KEY_Y, flags: int = _FLAG_SHORTCUT) -> bool:
     """Post Cmd+Opt+``keycode`` straight to ``pid``, without focusing it.
 
     ``CGEventPostToPid`` delivers the keystroke to FL Studio even when another
-    app is frontmost or FL lives on a different macOS Space. Activating FL with
-    ``open -a`` only works for the current Space and steals the user's focus, so
-    the shortcut silently missed whenever the agent was used from another app.
+    app is frontmost or FL lives on a different macOS Space, so automations never
+    yank FL's window to the front while the user works somewhere else.
     """
-    libraries = _quartz_libraries()
-    if libraries is None:
-        return False
-    cg, cf = libraries
-    for is_down in (True, False):
-        event = cg.CGEventCreateKeyboardEvent(None, keycode, is_down)
-        if not event:
-            return False
-        cg.CGEventSetFlags(event, flags)
-        cg.CGEventPostToPid(pid, event)
-        cf.CFRelease(event)
-        time.sleep(0.02)
-    return True
+    return macos_keys.post_key(pid, keycode, flags)
 
 
 def _focus_piano_roll_window() -> dict:

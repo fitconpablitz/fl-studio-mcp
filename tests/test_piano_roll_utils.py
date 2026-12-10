@@ -112,7 +112,7 @@ class TriggerTests(unittest.TestCase):
                 pid.side_effect = lambda: 1414
                 self.assertTrue(piano_roll.post_shortcut(1414))
         run.assert_not_called()
-        self.assertEqual(piano_roll._KEY_Y, 16)
+        self.assertEqual(piano_roll.macos_keys.KEY_Y, 16)
         self.assertEqual(piano_roll._FLAG_SHORTCUT, (1 << 20) | (1 << 19))
 
     def test_trigger_reports_missing_accessibility(self):
@@ -166,7 +166,7 @@ class TriggerTests(unittest.TestCase):
 
 class PostShortcutTests(unittest.TestCase):
     def test_post_shortcut_without_coregraphics(self):
-        with mock.patch.object(piano_roll, "_quartz_libraries", return_value=None):
+        with mock.patch.object(piano_roll.macos_keys, "_quartz_libraries", return_value=None):
             self.assertFalse(piano_roll.post_shortcut(1414))
 
 

@@ -157,6 +157,7 @@ src/fl_studio_mcp/
 │   ├── piano_roll.py         # ComposeWithLLM queue, trigger and state
 │   ├── theory.py             # chords, scales, melodies, harmony (pure Python)
 │   ├── install.py            # installs the controller and piano-roll scripts
+│   ├── macos_keys.py         # keystrokes posted to FL's process (no focus theft)
 │   └── host.py               # macOS open/save/focus helpers
 ├── controller/
 │   └── device_FLStudioMCP.py # script that runs inside FL Studio
@@ -325,18 +326,41 @@ FL Studio's Python API can **read** group behavior (`playlist.soloTrack(..., inG
 
 The manual step in FL Studio is: select the tracks, then **right-click the child track header → Group with above track** (or drag the divider between track headers upward). If the top track is track 1, first move an empty track from the bottom above track 1, then group under it.
 
+## Background operation
+
+Every automation targets FL Studio's process, never its window:
+
+- MIDI commands reach the controller script through the IAC port, whatever app is frontmost.
+- The piano roll trigger is a synthetic **Cmd+Opt+Y** posted with `CGEventPostToPid`.
+- `fl_project_save` posts **Cmd+S** the same way.
+
+FL Studio can be behind other windows or on another macOS Space, so you can keep
+working while the agent writes notes, changes the mixer or saves the project.
+`fl_piano_roll_status` reports `fl_foreground`, so you can confirm the window
+stayed in the background. If FL drops a shortcut (a dialog is open, the project is
+loading), the server posts it again instead of activating FL: three attempts,
+then the requests stay queued and a later call flushes them.
+
+The only tool that raises FL's window is `fl_focus_fl_studio`, and only when you
+call it. The once-per-session menu run is the single manual step in the whole
+setup; [NOTES.md](NOTES.md) explains why it cannot be automated.
+
 ## Limitations
 
 - Cannot load new plugins or create patterns programmatically (FL API limitation).
 - Plugins can only be controlled/parameterized, not instantiated.
 - Piano-roll writing goes into the currently open piano roll/pattern; the
   `ComposeWithLLM.pyscript` must be run once from FL's menu per FL session.
-  Auto-triggering needs Accessibility permission and posts Cmd+Opt+Y straight to
-  FL's process, so it works with FL in the background or on another macOS Space;
-  Cmd+Opt+Y works manually without it.
+  After that, auto-triggering posts Cmd+Opt+Y **straight to FL's process** with
+  CoreGraphics (`CGEventPostToPid`), so it works while you keep using another app,
+  with FL on another desktop and its window in the background: no automation
+  ever brings FL to the front. It needs Accessibility permission; without it,
+  press Cmd+Opt+Y manually.
+- `fl_project_save` also posts Cmd+S to FL's process, so saving does not steal
+  your focus either. `fl_focus_fl_studio` is the only tool that raises FL's
+  window, and it only runs when you ask for it.
 - Playlist grouping and track reordering have no API setter (see above).
 - The API has no marker delete function. Calling an arrangement tool twice will add duplicate markers; undo with `fl_undo` or remove them manually.
-- `fl_project_save` / `fl_focus_fl_studio` use AppleScript UI scripting; grant Accessibility permission to the terminal/OpenCode app.
 - The bridge needs FL Studio running and the controller assigned to the IAC input. A timeout is reported as a structured error with the checklist.
 
 ## Troubleshooting
@@ -398,9 +422,10 @@ with **Cmd+Opt+Y** in the piano roll (`auto_trigger=False`), or with
 
 **`triggered: true` but `timed_out: true`**
 
-The shortcut was posted to FL Studio's process but the script did not answer in
-time. Usually the queue is fine and FL is just busy (heavy project, a dialog, the
-script still loading). Check `fl_piano_roll_status`:
+The shortcut was posted to FL Studio's process three times but the script did not
+answer. Usually the queue is fine and FL is just busy (heavy project, a dialog, a
+plugin scan). Nothing was written, so just retry: the requests stay queued and the
+next trigger flushes them. Check `fl_piano_roll_status`:
 
 - `script_primed: false` → run **Tools → Scripting → ComposeWithLLM** once (see
   the next section).
