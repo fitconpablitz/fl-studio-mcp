@@ -1,6 +1,6 @@
 [project]
 name = "fl-studio-mcp"
-version = "0.4.0"
+version = "0.4.1"
 description = "MCP server for live control of FL Studio 2026 via a MIDI-triggered controller script, with piano-roll composition (chords, melodies, harmonies)"
 readme = "README.md"
 requires-python = ">=3.10"
