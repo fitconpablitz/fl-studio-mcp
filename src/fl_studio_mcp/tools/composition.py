@@ -19,20 +19,7 @@ from fl_studio_mcp.utils import piano_roll, theory
 if TYPE_CHECKING:
     from mcp.server.fastmcp import FastMCP
 
-PIANO_ROLL_WINDOW = 3
-
-
-def _focus_piano_roll() -> None:
-    """Best-effort focus of FL Studio's piano roll before the trigger."""
-    try:
-        from fl_studio_mcp.utils.connection import get_connection
-
-        connection = get_connection()
-        connection.call("ui.show_window", window=PIANO_ROLL_WINDOW)
-        connection.call("ui.focus_window", window=PIANO_ROLL_WINDOW)
-    except Exception:
-        # The keystroke still works if the piano roll is already focused.
-        pass
+_MAX_TRIGGER_ATTEMPTS = 2
 
 
 def _submit(
@@ -56,11 +43,22 @@ def _submit(
         )
         return result
 
-    if focus_piano_roll:
-        _focus_piano_roll()
+    triggered = False
+    error = None
+    response = None
+    attempts = 0
+    for attempts in range(1, _MAX_TRIGGER_ATTEMPTS + 1):
+        triggered, error = piano_roll.trigger_script(focus_piano_roll=focus_piano_roll)
+        result["triggered"] = triggered
+        if not triggered:
+            break
+        response = piano_roll.wait_for_response(
+            request_ids, timeout=timeout if attempts == _MAX_TRIGGER_ATTEMPTS else 3.5
+        )
+        if response is not None:
+            break
 
-    triggered, error = piano_roll.trigger_script()
-    result["triggered"] = triggered
+    result["trigger_attempts"] = attempts
     if not triggered:
         result["trigger_error"] = error
         if primed is False:
@@ -77,14 +75,14 @@ def _submit(
             )
         return result
 
-    response = piano_roll.wait_for_response(request_ids, timeout=timeout)
     if response is None:
         result["timed_out"] = True
         result["next"] = (
-            "FL Studio did not answer. The shortcut only reaches the piano roll "
-            "window: click inside it and press Cmd+Opt+Y, or run "
-            "Tools > Scripting > ComposeWithLLM. Requests stay queued, so you can "
-            "also call fl_piano_roll_focus and then fl_piano_roll_trigger."
+            "FL Studio received the shortcut but did not answer after "
+            f"{attempts} attempt(s); it may be busy or showing a dialog. Check "
+            "fl_piano_roll_status (script_primed / script_installed) and, if both "
+            "are fine, press Cmd+Opt+Y in the piano roll or run "
+            "Tools > Scripting > ComposeWithLLM. Requests stay queued."
         )
         return result
 
@@ -205,28 +203,17 @@ def register_composition_tools(mcp: FastMCP) -> None:
 
     @mcp.tool()
     def fl_piano_roll_focus() -> dict:
-        """Bring FL Studio's piano roll to the front (needed for the trigger).
+        """Show and focus FL Studio's piano roll window.
 
-        The "run last script" shortcut only reaches the piano roll window, so
-        call this when the trigger does not answer, or just click inside the
-        piano roll before pressing Cmd+Opt+Y.
+        Auto-triggering no longer needs this (the shortcut is posted straight to
+        FL's process), but it is handy before pressing Cmd+Opt+Y by hand so the
+        right piano roll is the active one.
         """
-        try:
-            from fl_studio_mcp.utils.connection import get_connection
-
-            connection = get_connection()
-            return {
-                "shown": connection.call("ui.show_window", window=PIANO_ROLL_WINDOW),
-                "focused": connection.call("ui.focus_window", window=PIANO_ROLL_WINDOW),
-                "next": f"Now press {piano_roll.TRIGGER_KEYSTROKE} in the piano roll.",
-            }
-        except Exception as exc:  # noqa: BLE001
-            return {"error": str(exc)}
+        return piano_roll.focus_piano_roll_window()
 
     @mcp.tool()
     def fl_piano_roll_trigger() -> dict:
         """Trigger ComposeWithLLM manually after queueing notes with auto_trigger=False."""
-        _focus_piano_roll()
         request_ids = piano_roll.pending_ids()
         triggered, error = piano_roll.trigger_script()
         if not triggered:

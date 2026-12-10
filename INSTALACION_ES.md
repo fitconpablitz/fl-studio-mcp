@@ -114,7 +114,7 @@ No uses el controller antiguo `FL Studio MCP Bridge` si existe: está obsoleto.
 
 Para que el agente pulse Cmd+Opt+Y por ti, macOS exige Accesibilidad. **La app
 normalmente NO aparece en la lista** hasta que la pides, y cuando el intento es
-silencioso macOS lo deniega sin mostrarla (error `1002`). Se añade a mano:
+silencioso macOS lo deniega sin mostrarla. Se añade a mano:
 
 1. Pide al agente: *“llama a `fl_piano_roll_status`”* y copia el valor de
    `accessibility_app`. Es la ruta exacta de la app que ejecuta el MCP, por
@@ -126,14 +126,16 @@ silencioso macOS lo deniega sin mostrarla (error `1002`). Se añade a mano:
 4. Comprueba que el interruptor esté **activado** y **cierra y vuelve a abrir la
    app**: el permiso se aplica al arrancar el proceso.
 
-Si el error menciona *“osascript timed out”*, es probable que haya un diálogo de
-permiso esperando respuesta (por ejemplo *“OpenCode quiere controlar System
-Events”*). Acéptalo y reinténtalo.
+Si la respuesta dice `triggered: true` pero `timed_out: true`, el atajo se envió
+pero FL no alcanzó a ejecutar el script (proyecto pesado, un diálogo abierto o el
+script cargando). Mira `fl_piano_roll_status`: si `script_primed` es `false`
+ejecuta **Tools → Scripting → ComposeWithLLM** una vez; si `script_installed` es
+`false` llama a `fl_piano_roll_install`. En cualquier caso las peticiones quedan
+en cola y se escriben la próxima vez que el script se ejecute.
 
-Si la respuesta dice `triggered: true` pero `timed_out: true`, la pulsación llegó
-pero el atajo solo funciona con la **ventana del piano roll** enfocada: haz clic
-dentro del piano roll (o llama a `fl_piano_roll_focus`) y pulsa **Cmd+Opt+Y**.
-Las peticiones quedan en cola, no se pierde nada.
+El disparo automático envía Cmd+Opt+Y **directamente al proceso de FL**, así que
+funciona aunque FL esté detrás de otras ventanas o en otro escritorio de macOS:
+no hace falta activarlo ni traerlo al frente.
 
 > El atajo Cmd+Opt+Y reejecuta el último script del piano roll. Si cambias de
 > canal o de patrón, vuelve a ejecutar ComposeWithLLM desde el menú.
@@ -298,7 +300,7 @@ Tools disponibles:
 | `fl_compose_score` | Score completo escrito por el agente, por capas |
 | `fl_piano_roll_add_notes` | Notas sueltas |
 | `fl_piano_roll_state` | Leer lo que hay en el piano roll |
-| `fl_piano_roll_focus` | Traer el piano roll al frente antes del atajo |
+| `fl_piano_roll_focus` | Mostrar/enfocar el piano roll (solo para el atajo manual) |
 
 El tiempo se mide en **negras** (beats): en 4/4 un compás son 4 negras. Cada
 nota usa `{"midi": 60, "time": 0, "duration": 1, "velocity": 0.8}`.

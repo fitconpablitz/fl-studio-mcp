@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import tempfile
 import time
 import unittest
@@ -80,63 +79,95 @@ class PianoRollQueueTests(unittest.TestCase):
 
 
 class TriggerTests(unittest.TestCase):
-    def test_trigger_reports_accessibility_help(self):
-        failure = subprocess.CompletedProcess(
-            args=["osascript"],
-            returncode=1,
-            stdout="",
-            stderr="execution error: System Events got an error: osascript is not "
-            "allowed to send keystrokes. (1002)",
-        )
-        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
-            with mock.patch.object(piano_roll.host, "fl_app_name", return_value="FL Studio 2026"):
-                with mock.patch.object(piano_roll.subprocess, "run", return_value=failure):
-                    with mock.patch.object(
-                        piano_roll.host,
-                        "accessibility_hint",
-                        return_value="Grant Accessibility to /Applications/OpenCode.app.",
-                    ):
-                        ok, error = piano_roll.trigger_script()
-        self.assertFalse(ok)
-        self.assertIn("1002", error)
-        self.assertIn("/Applications/OpenCode.app", error)
+    def setUp(self):
+        self.primed = mock.patch.object(piano_roll, "script_primed", return_value=True)
+        self.primed.start()
+        self.addCleanup(self.primed.stop)
+        self.focus = mock.patch.object(piano_roll, "_focus_piano_roll_window", return_value={})
+        self.focus_mock = self.focus.start()
+        self.addCleanup(self.focus.stop)
+        self.pid = mock.patch.object(piano_roll, "fl_pid", return_value=1414)
+        self.pid.start()
+        self.addCleanup(self.pid.stop)
+        self.trusted = mock.patch.object(piano_roll, "accessibility_trusted", return_value=True)
+        self.trusted.start()
+        self.addCleanup(self.trusted.stop)
+        self.post = mock.patch.object(piano_roll, "post_shortcut", return_value=True)
+        self.post_mock = self.post.start()
+        self.addCleanup(self.post.stop)
+        self.darwin = mock.patch.object(piano_roll.platform, "system", return_value="Darwin")
+        self.darwin.start()
+        self.addCleanup(self.darwin.stop)
 
-    def test_trigger_success(self):
-        success = subprocess.CompletedProcess(
-            args=["osascript"], returncode=0, stdout="", stderr=""
-        )
-        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
-            with mock.patch.object(piano_roll.host, "fl_app_name", return_value="FL Studio 2026"):
-                with mock.patch.object(piano_roll.subprocess, "run", return_value=success):
-                    ok, error = piano_roll.trigger_script()
+    def test_trigger_posts_shortcut_to_fl_pid(self):
+        # The event goes straight to the process: no app activation, no focus theft.
+        ok, error = piano_roll.trigger_script()
         self.assertTrue(ok)
         self.assertIsNone(error)
+        self.post_mock.assert_called_once_with(1414)
+
+    def test_trigger_sends_command_option_y(self):
+        with mock.patch.object(piano_roll.subprocess, "run") as run:
+            with mock.patch.object(piano_roll, "fl_pid") as pid:
+                pid.side_effect = lambda: 1414
+                self.assertTrue(piano_roll.post_shortcut(1414))
+        run.assert_not_called()
+        self.assertEqual(piano_roll._KEY_Y, 16)
+        self.assertEqual(piano_roll._FLAG_SHORTCUT, (1 << 20) | (1 << 19))
+
+    def test_trigger_reports_missing_accessibility(self):
+        with mock.patch.object(piano_roll, "accessibility_trusted", return_value=False):
+            with mock.patch.object(
+                piano_roll.host,
+                "accessibility_hint",
+                return_value="Grant Accessibility to /Applications/OpenCode.app.",
+            ):
+                ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("/Applications/OpenCode.app", error)
+        self.post_mock.assert_not_called()
+
+    def test_trigger_stops_when_fl_is_not_running(self):
+        with mock.patch.object(piano_roll, "fl_pid", return_value=None):
+            ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("not running", error)
+        self.post_mock.assert_not_called()
+
+    def test_trigger_stops_when_script_is_not_primed(self):
+        with mock.patch.object(piano_roll, "script_primed", return_value=False):
+            ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("Tools > Scripting > ComposeWithLLM", error)
+        self.post_mock.assert_not_called()
+
+    def test_trigger_can_skip_focus(self):
+        ok, _ = piano_roll.trigger_script(focus_piano_roll=False)
+        self.assertTrue(ok)
+        self.focus_mock.assert_not_called()
+
+    def test_trigger_focuses_piano_roll_by_default(self):
+        piano_roll.trigger_script()
+        self.focus_mock.assert_called_once()
 
     def test_trigger_unsupported_platform(self):
         with mock.patch.object(piano_roll.platform, "system", return_value="Windows"):
             ok, error = piano_roll.trigger_script()
         self.assertFalse(ok)
         self.assertIn("macOS", error)
+        self.post_mock.assert_not_called()
 
-    def test_trigger_timeout_mentions_permission_dialog(self):
-        opened = subprocess.CompletedProcess(args=["open"], returncode=0, stdout="", stderr="")
-        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
-            with mock.patch.object(piano_roll.host, "fl_app_name", return_value="FL Studio 2026"):
-                with mock.patch.object(piano_roll.time, "sleep"):
-                    with mock.patch.object(
-                        piano_roll.subprocess,
-                        "run",
-                        side_effect=[opened, subprocess.TimeoutExpired("osascript", 8)],
-                    ):
-                        with mock.patch.object(
-                            piano_roll.host,
-                            "accessibility_hint",
-                            return_value="Grant Accessibility to /Applications/OpenCode.app.",
-                        ):
-                            ok, error = piano_roll.trigger_script()
+    def test_trigger_reports_coregraphics_failure(self):
+        with mock.patch.object(piano_roll, "post_shortcut", return_value=False):
+            ok, error = piano_roll.trigger_script()
         self.assertFalse(ok)
-        self.assertIn("permission dialog", error)
-        self.assertIn("/Applications/OpenCode.app", error)
+        self.assertIn("CoreGraphics", error)
+
+
+class PostShortcutTests(unittest.TestCase):
+    def test_post_shortcut_without_coregraphics(self):
+        with mock.patch.object(piano_roll, "_quartz_libraries", return_value=None):
+            self.assertFalse(piano_roll.post_shortcut(1414))
 
 
 class PrimingTests(unittest.TestCase):

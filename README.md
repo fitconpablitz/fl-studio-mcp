@@ -44,6 +44,7 @@ server reads response and state → tool result
 - MIDI is the trigger: it is low-latency, works on macOS with the built-in IAC Driver and needs no extra plugin.
 - JSON files carry the actual command payload, so any API call (including complex arguments) can be expressed.
 - Nothing is written or printed in `OnInit`. This is deliberate: writing from `OnInit`/`OnDequeue` on macOS can raise `SystemError: <class '_io.FileIO'> returned NULL without setting an exception` and abort the script. All I/O happens inside `OnMidiMsg`, where the proven reference implementation also does it.
+- The piano-roll shortcut is posted with `CGEventPostToPid`, so it reaches FL Studio even when FL is in the background or on another macOS Space. Activating FL first (the old approach) only worked when it was the current Space and stole the user's focus.
 
 ## Requirements
 
@@ -202,7 +203,7 @@ FL Studio's controller API cannot create persistent notes, so these tools use th
 | `fl_piano_roll_add_chord` | Write simultaneous notes at one beat |
 | `fl_piano_roll_delete_notes` | Delete notes by MIDI number and time |
 | `fl_piano_roll_clear` | Clear the active piano roll |
-| `fl_piano_roll_focus` | Bring the piano roll to the front before the trigger |
+| `fl_piano_roll_focus` | Show/focus the piano roll (only for the manual shortcut) |
 | `fl_piano_roll_trigger` | Re-run the script after queueing with `auto_trigger=False` |
 | `fl_compose_chords` | Roman-numeral chord progression |
 | `fl_compose_melody` | Seeded melody generator |
@@ -329,8 +330,10 @@ The manual step in FL Studio is: select the tracks, then **right-click the child
 - Cannot load new plugins or create patterns programmatically (FL API limitation).
 - Plugins can only be controlled/parameterized, not instantiated.
 - Piano-roll writing goes into the currently open piano roll/pattern; the
-  `ComposeWithLLM.pyscript` must be run once from FL's menu and auto-triggering
-  needs Accessibility permission (Cmd+Opt+Y works manually).
+  `ComposeWithLLM.pyscript` must be run once from FL's menu per FL session.
+  Auto-triggering needs Accessibility permission and posts Cmd+Opt+Y straight to
+  FL's process, so it works with FL in the background or on another macOS Space;
+  Cmd+Opt+Y works manually without it.
 - Playlist grouping and track reordering have no API setter (see above).
 - The API has no marker delete function. Calling an arrangement tool twice will add duplicate markers; undo with `fl_undo` or remove them manually.
 - `fl_project_save` / `fl_focus_fl_studio` use AppleScript UI scripting; grant Accessibility permission to the terminal/OpenCode app.
@@ -395,10 +398,15 @@ with **Cmd+Opt+Y** in the piano roll (`auto_trigger=False`), or with
 
 **`triggered: true` but `timed_out: true`**
 
-The keystroke was delivered, but FL Studio's "run last script" shortcut only reaches
-the **piano roll window**. If the Browser, Playlist or Channel Rack has focus, nothing
-happens. Click inside the piano roll (or call `fl_piano_roll_focus`) and press
-**Cmd+Opt+Y**. The requests stay queued until the script runs, so nothing is lost.
+The shortcut was posted to FL Studio's process but the script did not answer in
+time. Usually the queue is fine and FL is just busy (heavy project, a dialog, the
+script still loading). Check `fl_piano_roll_status`:
+
+- `script_primed: false` → run **Tools → Scripting → ComposeWithLLM** once (see
+  the next section).
+- `script_installed: false` → call `fl_piano_roll_install`.
+- Otherwise open the piano roll and press **Cmd+Opt+Y**, or run the script from
+  the menu. The requests stay queued until the script runs, so nothing is lost.
 
 **Cmd+Opt+Y does nothing after restarting FL Studio**
 

@@ -9,14 +9,19 @@ file-queue pattern used by the MIDI bridge:
 3. ``ComposeWithLLM.pyscript`` edits the active piano roll and exports state.
 4. The server reads ``mcp_response.json`` and ``piano_roll_state.json``.
 
-Auto-triggering uses macOS UI scripting, so it needs Accessibility permission
-for the application that runs the MCP server (OpenCode, Terminal, Claude...).
-Without it, requests are still queued and can be processed with the keyboard
-shortcut (Cmd+Opt+Y) or from the piano roll's Tools > Scripting menu.
+Auto-triggering posts the keyboard shortcut straight to FL Studio's process
+with CoreGraphics (``CGEventPostToPid``), so it works without activating FL,
+without switching macOS Spaces and without stealing the user's focus. It still
+needs Accessibility permission for the application that runs the MCP server
+(OpenCode, Terminal, Claude...). Without it, requests are still queued and can
+be processed with the keyboard shortcut (Cmd+Opt+Y) or from the piano roll's
+Tools > Scripting menu.
 """
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import json
 import os
 import platform
@@ -193,6 +198,7 @@ def get_status() -> dict:
         "trigger_keystroke": TRIGGER_KEYSTROKE,
         "auto_trigger_platform": platform.system() == "Darwin",
         "accessibility_app": host.responsible_app_path(),
+        "accessibility_granted": accessibility_trusted(),
         "script_primed": script_primed(scripts_dir),
         "manual_trigger": (
             "Open the Piano roll and press Cmd+Opt+Y, or use Tools > Scripting > ComposeWithLLM."
@@ -357,12 +363,125 @@ def _accessibility_hint() -> str:
     )
 
 
-def trigger_script(timeout: float = 8.0) -> tuple[bool, str | None]:
-    """Bring FL Studio to the front and send the "run last script" shortcut."""
+PIANO_ROLL_WINDOW = 3
+
+# macOS virtual keycode for "y" (kVK_ANSI_Y) plus the Cmd and Opt flags of
+# "Run last script again" (Cmd+Opt+Y).
+_KEY_Y = 16
+_FLAG_COMMAND = 1 << 20
+_FLAG_ALTERNATE = 1 << 19
+_FLAG_SHORTCUT = _FLAG_COMMAND | _FLAG_ALTERNATE
+
+_quartz: tuple[Any, Any] | None = None
+
+
+def _quartz_libraries() -> tuple[Any, Any] | None:
+    """Load CoreGraphics/CoreFoundation once, through ctypes (no dependencies)."""
+    global _quartz
+    if _quartz is None:
+        try:
+            cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics") or "")
+            cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation") or "")
+        except (OSError, TypeError):
+            return None
+        cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+        cg.CGEventCreateKeyboardEvent.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint16,
+            ctypes.c_bool,
+        ]
+        cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+        cg.CGEventPostToPid.argtypes = [ctypes.c_int, ctypes.c_void_p]
+        cf.CFRelease.argtypes = [ctypes.c_void_p]
+        _quartz = (cg, cf)
+    return _quartz
+
+
+def accessibility_trusted() -> bool | None:
+    """Whether this process may post synthetic events (macOS Accessibility).
+
+    ``None`` means the platform cannot tell (not macOS or no ApplicationServices).
+    """
+    if platform.system() != "Darwin":
+        return None
+    try:
+        services = ctypes.cdll.LoadLibrary(ctypes.util.find_library("ApplicationServices") or "")
+        services.AXIsProcessTrusted.restype = ctypes.c_bool
+        return bool(services.AXIsProcessTrusted())
+    except (OSError, TypeError, AttributeError):
+        return None
+
+
+def fl_pid() -> int | None:
+    """PID of the running FL Studio (``OsxFL``) process, or ``None``."""
+    try:
+        found = subprocess.run(
+            ["pgrep", "-f", "MacOS/OsxFL"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    pids = found.stdout.split()
+    if not pids:
+        return None
+    try:
+        return int(pids[0])
+    except ValueError:
+        return None
+
+
+def post_shortcut(pid: int, keycode: int = _KEY_Y, flags: int = _FLAG_SHORTCUT) -> bool:
+    """Post Cmd+Opt+``keycode`` straight to ``pid``, without focusing it.
+
+    ``CGEventPostToPid`` delivers the keystroke to FL Studio even when another
+    app is frontmost or FL lives on a different macOS Space. Activating FL with
+    ``open -a`` only works for the current Space and steals the user's focus, so
+    the shortcut silently missed whenever the agent was used from another app.
+    """
+    libraries = _quartz_libraries()
+    if libraries is None:
+        return False
+    cg, cf = libraries
+    for is_down in (True, False):
+        event = cg.CGEventCreateKeyboardEvent(None, keycode, is_down)
+        if not event:
+            return False
+        cg.CGEventSetFlags(event, flags)
+        cg.CGEventPostToPid(pid, event)
+        cf.CFRelease(event)
+        time.sleep(0.02)
+    return True
+
+
+def _focus_piano_roll_window() -> dict:
+    """Ask FL Studio to show and focus the piano roll window."""
+    try:
+        from fl_studio_mcp.utils.connection import get_connection
+
+        connection = get_connection()
+        return {
+            "shown": connection.call("ui.show_window", window=PIANO_ROLL_WINDOW),
+            "focused": connection.call("ui.focus_window", window=PIANO_ROLL_WINDOW),
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {"error": str(exc)}
+
+
+def focus_piano_roll_window() -> dict:
+    """Show the piano roll window (for the manual shortcut fallback)."""
+    result = _focus_piano_roll_window()
+    result["next"] = f"Now press {TRIGGER_KEYSTROKE} in the piano roll."
+    return result
+
+
+def trigger_script(focus_piano_roll: bool = True) -> tuple[bool, str | None]:
+    """Send FL Studio's "run last script" shortcut straight to its process."""
     if platform.system() != "Darwin":
         return False, "Auto-trigger is only implemented on macOS; use the shortcut manually."
 
-    app = host.fl_app_name() or "FL Studio 2026"
     if script_primed() is False:
         return False, (
             "FL Studio was started after the last piano roll script run, so "
@@ -371,49 +490,28 @@ def trigger_script(timeout: float = 8.0) -> tuple[bool, str | None]:
             "becomes the last script) and retry; the shortcut works from then on "
             "until FL is restarted."
         )
-    try:
-        # ``open -a`` activates FL Studio without Apple Events, so no Automation
-        # permission is needed; only Accessibility for the keystroke is.
-        subprocess.run(
-            ["open", "-a", app],
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-            check=False,
-        )
-        time.sleep(0.4)
-        result = subprocess.run(
-            [
-                "osascript",
-                "-e",
-                'tell application "System Events" to keystroke "y" '
-                "using {command down, option down}",
-            ],
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return False, (
-            "osascript timed out. macOS is probably showing a permission dialog: "
-            "accept it (OpenCode wants to control 'System Events') and try again.\n"
-            f"{_accessibility_hint()}"
-        )
-    except OSError as exc:
-        return False, str(exc)
 
-    if result.returncode != 0:
-        error = result.stderr.strip() or "osascript could not send the shortcut"
-        lowered = error.lower()
-        if (
-            "assistive access" in lowered
-            or "keystrokes" in lowered
-            or "not allowed" in lowered
-            or "(1002)" in lowered
-        ):
-            error = f"{error}\n{_accessibility_hint()}"
-        return False, error
+    pid = fl_pid()
+    if pid is None:
+        return False, (
+            "FL Studio is not running (no OsxFL process). Start it and try again; "
+            "the requests stay queued."
+        )
+
+    if accessibility_trusted() is False:
+        return False, (
+            "macOS is blocking synthetic keystrokes, so the shortcut cannot be "
+            f"delivered.\n{_accessibility_hint()}"
+        )
+
+    if focus_piano_roll:
+        _focus_piano_roll_window()
+
+    if not post_shortcut(pid):
+        return False, (
+            "Could not post the shortcut with CoreGraphics. Use the piano roll "
+            f"menu Tools > Scripting > ComposeWithLLM, or press {TRIGGER_KEYSTROKE}."
+        )
     return True, None
 
 
