@@ -140,6 +140,13 @@ no hace falta activarlo ni traerlo al frente.
 > El atajo Cmd+Opt+Y reejecuta el último script del piano roll. Si cambias de
 > canal o de patrón, vuelve a ejecutar ComposeWithLLM desde el menú.
 
+Ese primer clic por sesión no se puede automatizar de forma fiable, y está
+comprobado: FL 2026 trae un módulo interno `ilmcp` con `runPRScript`, pero sólo
+existe dentro de la sesión MCP propia de FL (`import ilmcp` da
+`ModuleNotFoundError` desde un controller script), y el menú *Tools → Scripting*
+del piano roll lo dibuja FL, así que no aparece en el árbol de accesibilidad de
+macOS. Después de ese clic, el atajo funciona hasta que reinicies FL.
+
 ## Paso 7 — Conectar el servidor al cliente MCP
 
 ### Opción A — OpenCode (recomendado)

@@ -416,6 +416,16 @@ shows `script_primed: false` in that case, and `fl_piano_roll_trigger` (and ever
 `fl_compose_*` tool) refuses to press the shortcut and tells you to prime it. The
 change is one menu click per FL session; queued requests survive it.
 
+**Can that first run be automated?**
+
+No, not reliably. FL Studio 2026 does ship an internal `ilmcp` module with
+`storePRScript`/`runPRScript`, but it only exists inside FL's own MCP tool session:
+`import ilmcp` raises `ModuleNotFoundError` from a controller script. And the piano
+roll's *Tools → Scripting* menu is drawn by FL itself, so it never shows up in the
+macOS accessibility tree (the app's menu bar only exposes File/Edit/Add/…/Help).
+That leaves one menu click per FL session as the honest floor; after it, the
+shortcut takes over and no clicks are needed.
+
 ## Credits
 
 - Composition bridge (`ComposeWithLLM.pyscript`) based on
