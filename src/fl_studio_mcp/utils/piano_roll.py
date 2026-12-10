@@ -193,6 +193,7 @@ def get_status() -> dict:
         "trigger_keystroke": TRIGGER_KEYSTROKE,
         "auto_trigger_platform": platform.system() == "Darwin",
         "accessibility_app": host.responsible_app_path(),
+        "script_primed": script_primed(scripts_dir),
         "manual_trigger": (
             "Open the Piano roll and press Cmd+Opt+Y, or use Tools > Scripting > ComposeWithLLM."
         ),
@@ -272,6 +273,82 @@ def wait_for_response(
 # ---------------------------------------------------------------------------
 
 
+def _parse_etime(text: str) -> float | None:
+    """Convert BSD ``ps -o etime=`` output into seconds."""
+    value = text.strip()
+    if not value:
+        return None
+    days = 0
+    if "-" in value:
+        days_text, value = value.split("-", 1)
+        try:
+            days = int(days_text)
+        except ValueError:
+            return None
+    try:
+        parts = [int(part) for part in value.split(":")]
+    except ValueError:
+        return None
+    if len(parts) == 3:
+        hours, minutes, seconds = parts
+    elif len(parts) == 2:
+        hours, minutes, seconds = 0, parts[0], parts[1]
+    elif len(parts) == 1:
+        hours, minutes, seconds = 0, 0, parts[0]
+    else:
+        return None
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
+
+
+def fl_elapsed_seconds() -> float | None:
+    """Seconds since the running FL Studio process started, or ``None``."""
+    if platform.system() != "Darwin":
+        return None
+    try:
+        found = subprocess.run(
+            ["pgrep", "-f", "MacOS/OsxFL"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+        pids = found.stdout.split()
+        if not pids:
+            return None
+        result = subprocess.run(
+            ["ps", "-o", "etime=", "-p", pids[0]],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return _parse_etime(result.stdout)
+
+
+def script_primed(scripts_dir: Path | None = None) -> bool | None:
+    """Whether the piano roll script already ran in this FL Studio session.
+
+    FL Studio only remembers the "last script" while it is running: after a
+    restart the "run last script" shortcut does nothing until a script is picked
+    from Tools > Scripting once. The exported state file is written every time
+    the script runs, so its timestamp reveals whether the session was primed.
+    ``None`` means it cannot be determined (FL not running / unknown platform).
+    """
+    elapsed = fl_elapsed_seconds()
+    if elapsed is None:
+        return None
+    state = _state_file(scripts_dir)
+    if not state.exists():
+        return False
+    started_at = time.time() - elapsed
+    try:
+        return state.stat().st_mtime >= started_at - 10
+    except OSError:
+        return None
+
+
 def _accessibility_hint() -> str:
     """Explain how to grant Accessibility to the app that hosts the server."""
     return host.accessibility_hint(
@@ -286,6 +363,14 @@ def trigger_script(timeout: float = 8.0) -> tuple[bool, str | None]:
         return False, "Auto-trigger is only implemented on macOS; use the shortcut manually."
 
     app = host.fl_app_name() or "FL Studio 2026"
+    if script_primed() is False:
+        return False, (
+            "FL Studio was started after the last piano roll script run, so "
+            "'Run last script again' has nothing to repeat. Run "
+            "Tools > Scripting > ComposeWithLLM once in this FL session (it "
+            "becomes the last script) and retry; the shortcut works from then on "
+            "until FL is restarted."
+        )
     try:
         # ``open -a`` activates FL Studio without Apple Events, so no Automation
         # permission is needed; only Accessibility for the keystroke is.

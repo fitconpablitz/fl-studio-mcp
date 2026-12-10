@@ -42,10 +42,12 @@ def _submit(
     focus_piano_roll: bool,
 ) -> dict:
     request_ids = piano_roll.queue_requests(requests)
+    primed = piano_roll.script_primed()
     result: dict = {
         "queued": True,
         "request_ids": request_ids,
         "triggered": False,
+        "script_primed": primed,
         "manual_trigger": piano_roll.TRIGGER_KEYSTROKE,
     }
     if not auto_trigger:
@@ -61,9 +63,18 @@ def _submit(
     result["triggered"] = triggered
     if not triggered:
         result["trigger_error"] = error
-        result["next"] = (
-            "Press Cmd+Opt+Y in the piano roll, or run Tools > Scripting > ComposeWithLLM."
-        )
+        if primed is False:
+            result["next"] = (
+                "FL Studio was restarted after the script last ran, so it forgot the "
+                "last script. Run Tools > Scripting > ComposeWithLLM once in the piano "
+                "roll: the queued notes stay in the queue and are written the next "
+                "time the script runs."
+            )
+        else:
+            result["next"] = (
+                "Click inside the piano roll and press Cmd+Opt+Y, or run "
+                "Tools > Scripting > ComposeWithLLM."
+            )
         return result
 
     response = piano_roll.wait_for_response(request_ids, timeout=timeout)

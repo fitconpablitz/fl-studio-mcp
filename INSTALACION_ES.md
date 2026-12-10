@@ -102,8 +102,11 @@ No uses el controller antiguo `FL Studio MCP Bridge` si existe: está obsoleto.
 ## Paso 6 — Activar composición en el piano roll
 
 1. En FL Studio, selecciona un canal y abre su **Piano roll**.
-2. Ve a **Tools → Scripting → ComposeWithLLM** y ejecútalo una vez.
-   FL Studio lo recordará como el último script del piano roll.
+2. Ve a **Tools → Scripting → ComposeWithLLM** y ejecútalo una vez **por cada
+   sesión de FL Studio**. FL solo recuerda el último script mientras está
+   abierto: si reinicias FL, "Run last script again" no repite nada hasta que
+   vuelvas a elegir un script. `fl_piano_roll_status` lo indica en
+   `script_primed`.
 3. Si no das permiso de **Accesibilidad**, no pasa nada: las tools encolan las
    notas y tú pulsas **Cmd+Opt+Y** en el piano roll, o usas el menú.
 
@@ -362,6 +365,7 @@ encima de la pista 1 y agrupa debajo de ella.
 | Los marcadores no se ven lejos | Un proyecto vacío tiene duración corta; añade clips o extiende la canción. |
 | Los marcadores se duplican | La API no tiene borrar marcadores. Usa `fl_undo` o bórralos a mano. |
 | Las notas no aparecen en el piano roll | Ejecuta `fl_piano_roll_status`; si falta el script, `fl_piano_roll_install`. Luego abre el piano roll y ejecuta **Tools → Scripting → ComposeWithLLM** una vez. |
+| `Cmd+Opt+Y` no hace nada tras reiniciar FL | FL pierde el "último script" al reiniciarse. `script_primed: false` lo delata: ejecuta **Tools → Scripting → ComposeWithLLM** una vez en esta sesión. La cola no se pierde. |
 | `trigger_error` menciona Accesibilidad | Da permiso de **Accesibilidad** a OpenCode/Terminal, o usa `auto_trigger=False` y pulsa **Cmd+Opt+Y**. |
 | Las notas van al patrón equivocado | El script escribe en el piano roll abierto. Selecciona el canal/patrón correcto antes de componer. |
 | Claude no ve las tools | Cierra Claude Desktop por completo y vuelve a abrirlo (solo lee la config al iniciar). |

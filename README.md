@@ -78,8 +78,10 @@ Then in FL Studio:
 For composition (piano-roll notes, chords, melodies and harmonies):
 
 1. Open a channel's **Piano roll**.
-2. Run **Tools → Scripting → ComposeWithLLM** once. FL Studio remembers it as
-   the last piano-roll script.
+2. Run **Tools → Scripting → ComposeWithLLM** once **per FL Studio session**.
+   FL Studio only remembers the last piano-roll script while it is running: after
+   restarting FL, "Run last script again" has nothing to repeat until you pick a
+   script again. `fl_piano_roll_status` reports this as `script_primed`.
 3. The MCP triggers it with **Cmd+Opt+Y**; grant **Accessibility** permission to
    the app running the MCP server (OpenCode, Terminal, Claude...) for automatic
    triggering. Without it, press Cmd+Opt+Y or use the menu manually.
@@ -397,6 +399,14 @@ The keystroke was delivered, but FL Studio's "run last script" shortcut only rea
 the **piano roll window**. If the Browser, Playlist or Channel Rack has focus, nothing
 happens. Click inside the piano roll (or call `fl_piano_roll_focus`) and press
 **Cmd+Opt+Y**. The requests stay queued until the script runs, so nothing is lost.
+
+**Cmd+Opt+Y does nothing after restarting FL Studio**
+
+FL Studio keeps the "last script" only in memory. After a restart the shortcut is a
+no-op until a script is run from **Tools → Scripting** once. `fl_piano_roll_status`
+shows `script_primed: false` in that case, and `fl_piano_roll_trigger` (and every
+`fl_compose_*` tool) refuses to press the shortcut and tells you to prime it. The
+change is one menu click per FL session; queued requests survive it.
 
 ## Credits
 

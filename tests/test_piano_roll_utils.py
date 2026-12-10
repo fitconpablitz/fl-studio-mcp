@@ -1,6 +1,8 @@
 import json
+import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -135,6 +137,50 @@ class TriggerTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("permission dialog", error)
         self.assertIn("/Applications/OpenCode.app", error)
+
+
+class PrimingTests(unittest.TestCase):
+    def test_parse_etime(self):
+        self.assertEqual(piano_roll._parse_etime("08:32"), 512)
+        self.assertEqual(piano_roll._parse_etime("02:03:04"), 7384)
+        self.assertEqual(piano_roll._parse_etime("1-02:03:04"), 93784)
+        self.assertIsNone(piano_roll._parse_etime(""))
+
+    def test_script_not_primed_after_fl_restart(self):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            state = directory / "piano_roll_state.json"
+            state.write_text("{}")
+            old = time.time() - 7200
+            os.utime(state, (old, old))
+            with mock.patch.object(piano_roll, "fl_elapsed_seconds", return_value=600):
+                self.assertFalse(piano_roll.script_primed(directory))
+
+    def test_script_primed_when_state_is_newer_than_fl(self):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name)
+            (directory / "piano_roll_state.json").write_text("{}")
+            with mock.patch.object(piano_roll, "fl_elapsed_seconds", return_value=600):
+                self.assertTrue(piano_roll.script_primed(directory))
+
+    def test_script_primed_missing_state(self):
+        with tempfile.TemporaryDirectory() as name:
+            with mock.patch.object(piano_roll, "fl_elapsed_seconds", return_value=600):
+                self.assertFalse(piano_roll.script_primed(Path(name)))
+
+    def test_script_primed_unknown_when_fl_not_running(self):
+        with tempfile.TemporaryDirectory() as name:
+            with mock.patch.object(piano_roll, "fl_elapsed_seconds", return_value=None):
+                self.assertIsNone(piano_roll.script_primed(Path(name)))
+
+    def test_trigger_explains_missing_prime(self):
+        with mock.patch.object(piano_roll.platform, "system", return_value="Darwin"):
+            with mock.patch.object(piano_roll, "script_primed", return_value=False):
+                with mock.patch.object(piano_roll.subprocess, "run") as run:
+                    ok, error = piano_roll.trigger_script()
+        self.assertFalse(ok)
+        self.assertIn("Tools > Scripting > ComposeWithLLM", error)
+        run.assert_not_called()
 
 
 if __name__ == "__main__":
